@@ -21,6 +21,7 @@
       "docs/adr/0001-persistent-host-automation.md",
       "docs/opencode.md",
       "docs/musecode.md",
+      "docs/antigravity.md",
       "skills/operations/references/scoped-proof.md",
       "skills/operations/procedures/project-direction/references/context.md"
     ],
@@ -63,7 +64,8 @@
       "tests/test_scoped_proof.py",
       "tests/test_operations_contract.py",
       "tests/test_pstack_packaging.py",
-      "tests/test_muse.py"
+      "tests/test_muse.py",
+      "tests/test_antigravity.py"
     ]
   }
 }
