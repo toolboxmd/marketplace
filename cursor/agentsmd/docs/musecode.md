@@ -96,22 +96,12 @@ muse plugins remove agentsmd --json
 muse plugins list --json
 ```
 
-Removal uninstalls the cached plugin. The common global-link command currently
-has no uninstall action. Inspect with the expected source, then remove only the
-exact link path returned by that inspection when it is `valid-stable-link`.
-This command refuses to remove missing, foreign, divergent or unhealthy entries:
+Removal uninstalls the cached plugin. Remove only the direct global link to
+the expected source with the common installer:
 
 ```sh
-if MUSE_LINK_TARGET="$("$AGENTSMD_DIR/bin/agentsmd-global-instructions" inspect --harness muse \
-  --source "$AGENTSMD_DIR/global/AGENTS.md" | python3 -c '
-import json, sys
-report = json.load(sys.stdin)
-if report.get("status") != "valid-stable-link" or not report.get("healthy"):
-    sys.exit("Preserved: expected a healthy link to the supplied source")
-print(report["target"])
-')"; then
-  rm -- "$MUSE_LINK_TARGET"
-fi
+"$AGENTSMD_DIR/bin/agentsmd-global-instructions" uninstall --harness muse \
+  --source "$AGENTSMD_DIR/global/AGENTS.md"
 ```
 
 Preserve foreign files, the clone and preferences.
