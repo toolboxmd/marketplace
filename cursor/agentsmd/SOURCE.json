@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "agentsmd",
-  "release": "v17.11.4",
-  "commit": "638ab48b75c70f1fff721fb07dd45dd3c5013328",
+  "release": "v17.11.5",
+  "commit": "0ffcef2a2fab399e600bbd73d2b588ef2ef742ab",
   "projectRecord": {
     "path": ".toolboxmd/project.json",
     "sha256": "80e880c774fa1fe5be812b1b00477ded339e7be52b06f6c6175bce41b490a5d7"
@@ -59,7 +59,7 @@
     {
       "path": "VERSION",
       "source": "VERSION",
-      "sha256": "d0c079f1f3ff136fe6023e522d4a8e9774e1781940b5b90992aba780ae9dc990",
+      "sha256": "319c76e98a779db587faf5fe7edcdc23cf3fc632bc564d3046ddaf687858261e",
       "mode": "100644"
     },
     {
@@ -563,7 +563,7 @@
     {
       "path": "skills/operations/references/orchestration.md",
       "source": "skills/operations/references/orchestration.md",
-      "sha256": "fdd853e9b9966efdb75ea87e0be203e7b5ebad78800502e5c9024afcdae68f33",
+      "sha256": "afea15bb8cea8d94461e65b264c9726563a4cd171a68e4cd80b8082aedcdcc54",
       "mode": "100644"
     },
     {
