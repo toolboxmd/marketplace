@@ -54,6 +54,26 @@ an agent that did not author it, delegated under core execution routing. The exc
 user-approved prose replacement, matching expected-text assertions, and required version
 bookkeeping; self-review and relevant checks still apply.
 
+Paste this blocking bar verbatim into every reviewer brief (do not rely on a
+link to `code-review`, because reviewers may not load it):
+
+```text
+Classify each finding as `blocking` or `note`. A finding is `blocking` only
+when it breaks an acceptance criterion, loses data, or opens a security hole
+on a reachable path with a named reaching input or event (who can supply the
+value at the reviewed boundary, an untrusted caller included, and what enforces
+a limit there; or a concrete event such as a restart between two writes or two
+concurrent calls). Everything else, including speculative edge cases and cases
+with no named reaching input or event, is a `note` and never fails the round.
+Also report when the diff has grown far past what the Issue needs.
+```
+
+Only `blocking` findings fail the round. File `note` findings as follow-up
+Issues or drop them; do not fix them in the same PR by default. After three
+consecutive review rounds produce `blocking` findings in the same area, stop
+patching in place: split that part into its own Issue or redesign it, and
+report to the user.
+
 On GitHub, record the verdict as commit status `review/independent` on the
 exact reviewed SHA through the repository's authenticated `gh` account. The
 reviewer posts it. When the reviewer cannot write, the planner posts `pending`

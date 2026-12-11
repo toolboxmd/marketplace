@@ -29,31 +29,47 @@ impact. Include the shortest useful reproduction or code path. Name uncertainty
 when an assumption remains untested. Severity follows consequence and reachable
 conditions, not the intensity of wording or an invented probability.
 
-Separate a required correction from taste or speculative generality. Do not
-compel a major restructure to demonstrate rigor. An optional improvement should
-say what burden it removes and why that benefit matters now. No fixed five-item
-cap should hide real defects; no quota should manufacture them.
+Label every finding `blocking` or `note`:
+
+- **blocking:** breaks an acceptance criterion, loses data, or opens a security
+  hole on a reachable path with a named reaching input or event (who can supply
+  the value at the reviewed boundary, an untrusted caller included, and what
+  enforces a limit there; or an event such as a restart between two writes or
+  two concurrent calls). Only `blocking` findings fail the round.
+- **note:** everything else, including speculative edge cases, style or cleanup
+  suggestions, and any case where no reaching input or event can be named (such
+  as a value only a fake in place of the real producer could supply). A `note`
+  never fails the round.
+
+Check proportionality: report when the diff has grown far past what the Issue
+needs. Do not compel a major restructure to demonstrate rigor. An optional
+improvement should say what burden it removes and why that benefit matters now.
+No fixed five-item cap should hide real defects; no quota should manufacture
+them.
 
 ## Adjudicate every substantive claim
 
-The lead verifies findings, including those labeled notes or suggestions when
-they reveal a real defect. Classify each as accepted, rejected with evidence,
-optional, or unresolved with a concrete next check. Deduplicate by mechanism,
-not just by line number. Minority evidence can defeat unanimous intuition.
+The lead verifies findings under the same `blocking` versus `note` bar,
+promoting a finding labeled `note` only when it actually meets the `blocking`
+criteria. Classify each blocking candidate as accepted, rejected with evidence,
+downgraded to `note`, or unresolved with a concrete next check. File `note`
+findings as follow-up Issues or drop them; do not fix them in the same PR by
+default. Deduplicate by mechanism, not just by line number. Minority evidence
+can defeat unanimous intuition.
 
 Resolve conflicts against the code, requirement, and a discriminating test.
-Do not vote, dismiss a third review round by default, or accept a finding because
-several reviewers copied the same premise. Carry previously found failure modes
-into the next review brief so fixes are checked for regressions.
+Do not vote, dismiss a blocking finding merely because it arrived in a later
+round, or accept a finding because several reviewers copied the same premise.
+Carry previously found failure modes into the next review brief so fixes are
+checked for regressions.
 
-The severity rule in "Make a finding reviewable" binds the lead too. When
-writing a blocking bar into a review brief, and again before accepting a
-finding, name an input or event that can reach the failure, with its
-consequence: who can supply the value at the reviewed boundary, an untrusted
-caller included, and what enforces a limit there; or an event such as a restart
-between two writes or two concurrent calls. A case for which no such input or
-event can be named, such as a value only a fake in place of the real producer
-could supply, is a note with a follow-up.
+After three consecutive review rounds produce `blocking` findings in the same
+area, stop patching in place: split that part into its own Issue or redesign
+it, and report to the user.
+
+Before accepting any `blocking` finding, verify that a concrete input or event
+can reach the failure at the reviewed boundary and cause a `blocking`
+consequence; otherwise treat it as a `note`.
 
 When an accepted finding is one case of a boundary contract (a parser, a mapping
 from an input to a published value, a state or verdict table), do not request a
