@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "agentsmd",
-  "release": "v17.11.5",
-  "commit": "0ffcef2a2fab399e600bbd73d2b588ef2ef742ab",
+  "release": "v17.11.6",
+  "commit": "0676c3d9f092b1ac6a9df11d42fabb5e634ca63e",
   "projectRecord": {
     "path": ".toolboxmd/project.json",
     "sha256": "80e880c774fa1fe5be812b1b00477ded339e7be52b06f6c6175bce41b490a5d7"
@@ -59,7 +59,7 @@
     {
       "path": "VERSION",
       "source": "VERSION",
-      "sha256": "319c76e98a779db587faf5fe7edcdc23cf3fc632bc564d3046ddaf687858261e",
+      "sha256": "1f668581b077e04791fae72c39123e310115be2d76da713f38861e0e9df129c0",
       "mode": "100644"
     },
     {

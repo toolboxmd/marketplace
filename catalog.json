@@ -10,8 +10,8 @@
       "name": "agentsmd",
       "description": "Align agent work with mission and Project Direction, then shape, deliver, and prove valuable outcomes through owned workflows.",
       "github": "toolboxmd/agentsmd",
-      "release": "v17.11.5",
-      "sha": "0ffcef2a2fab399e600bbd73d2b588ef2ef742ab",
+      "release": "v17.11.6",
+      "sha": "0676c3d9f092b1ac6a9df11d42fabb5e634ca63e",
       "category": "Developer Tools",
       "kind": "agent-module",
       "projectRecord": {
