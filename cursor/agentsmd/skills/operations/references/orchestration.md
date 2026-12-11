@@ -126,7 +126,16 @@ checkout, which can be a live
 install such as the canonical AgentsMD clone. Name its worktree or temporary
 clone in every packet and forbid `gh pr checkout`, `git checkout`, switch,
 reset, pull, and every other write in any main checkout; reviewers read with `gh pr diff`,
-`git -C <worktree>`, or `git show <sha>:<path>`. Before parallel
+`git -C <worktree>`, or `git show <sha>:<path>`. Every reviewer brief pastes
+the blocking bar from [Independent review](verification.md#independent-review)
+verbatim (blocking = breaks an acceptance criterion, loses data, or opens a
+security hole on a reachable path with a named reaching input or event;
+everything else is a `note` that never fails the round; report when the diff
+has grown far past what the Issue needs), so reviewers that never load
+`code-review` still apply it. File or drop `note` findings instead of fixing
+them in the same PR by default. After three consecutive review rounds produce
+`blocking` findings in the same area, stop patching in place, split that part
+into its own Issue or redesign it, and report to the user. Before parallel
 work, read [bounded delegation](bounded-delegation.md) in full for alternative-versus-
 coverage aggregation, capacity, pilots, and failure recovery. For an authorized
 external intake or automation adapter, also read [external handoffs](external-handoffs.md) in full.

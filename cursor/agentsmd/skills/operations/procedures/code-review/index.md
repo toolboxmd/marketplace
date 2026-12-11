@@ -25,9 +25,13 @@ justifies them. All reviewers receive the same relevant intent, candidate, rules
 and proof limits. Follow installed model routing and explicit user choices.
 Different opinions do not require different models, and agreement is not proof.
 
-Return actionable findings with location, triggering conditions, reachable path,
-effect, and evidence. Distinguish required fixes, optional improvements, cleared
-concerns, and unproven assumptions. A clean review means no supported actionable
-finding in the inspected scope; it does not prove the absence of every defect.
-For implementation work, adjudicate findings and revalidate changes under
-`operations`. For review-only work, report findings without modifying the target.
+Return findings with location, triggering conditions, reachable path, effect,
+and evidence. Label each finding `blocking` (it breaks an acceptance criterion,
+loses data, or opens a security hole on a reachable path with a named reaching
+input or event) or `note` (everything else); only `blocking` findings fail the
+round. Also report cleared concerns, unproven assumptions, and whether the diff
+has grown far past what the Issue needs. A clean review means no `blocking`
+finding remains in the inspected scope; it does not prove the absence of every
+defect. For implementation work, adjudicate findings and revalidate changes
+under `operations`. For review-only work, report findings without modifying the
+target.
