@@ -129,8 +129,9 @@ reset, pull, and every other write in any main checkout; reviewers read with `gh
 `git -C <worktree>`, or `git show <sha>:<path>`. Every reviewer brief pastes
 the blocking bar from [Independent review](verification.md#independent-review)
 verbatim (blocking = breaks an acceptance criterion, loses data, or opens a
-security hole on a reachable path with a named reaching input or event;
-everything else is a `note` that never fails the round; report when the diff
+security hole on a reachable path with a named reaching input or event that
+the system's real users, deployment, and data sources can produce; everything
+else is a `note` that never fails the round; report when the diff
 has grown far past what the Issue needs), so reviewers that never load
 `code-review` still apply it. File or drop `note` findings instead of fixing
 them in the same PR by default. After three consecutive review rounds produce

@@ -28,7 +28,8 @@ Different opinions do not require different models, and agreement is not proof.
 Return findings with location, triggering conditions, reachable path, effect,
 and evidence. Label each finding `blocking` (it breaks an acceptance criterion,
 loses data, or opens a security hole on a reachable path with a named reaching
-input or event) or `note` (everything else); only `blocking` findings fail the
+input or event that the system's real users, deployment, and data sources can
+produce) or `note` (everything else); only `blocking` findings fail the
 round. Also report cleared concerns, unproven assumptions, and whether the diff
 has grown far past what the Issue needs. A clean review means no `blocking`
 finding remains in the inspected scope; it does not prove the absence of every

@@ -60,12 +60,15 @@ link to `code-review`, because reviewers may not load it):
 ```text
 Classify each finding as `blocking` or `note`. A finding is `blocking` only
 when it breaks an acceptance criterion, loses data, or opens a security hole
-on a reachable path with a named reaching input or event (who can supply the
+on a reachable path with a named reaching input or event that the system's
+real users, deployment, and data sources can produce (who can supply the
 value at the reviewed boundary, an untrusted caller included, and what enforces
 a limit there; or a concrete event such as a restart between two writes or two
-concurrent calls). Everything else, including speculative edge cases and cases
-with no named reaching input or event, is a `note` and never fails the round.
-Also report when the diff has grown far past what the Issue needs.
+concurrent calls the deployment actually makes). Everything else is a `note`
+and never fails the round, including speculative edge cases, cases with no
+named reaching input or event, and triggers outside that real use, such as a
+millisecond race or a multi-user collision in a single-user tool. Also report
+when the diff has grown far past what the Issue needs.
 ```
 
 Only `blocking` findings fail the round. File `note` findings as follow-up

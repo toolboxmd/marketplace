@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "agentsmd",
-  "release": "v17.11.7",
-  "commit": "f74ed43c7691ee07f4845dcc5540ba18efa29949",
+  "release": "v17.11.8",
+  "commit": "7601b83ceab40d1a0efa10f35ff5e883124c4c7e",
   "projectRecord": {
     "path": ".toolboxmd/project.json",
     "sha256": "80e880c774fa1fe5be812b1b00477ded339e7be52b06f6c6175bce41b490a5d7"
@@ -59,7 +59,7 @@
     {
       "path": "VERSION",
       "source": "VERSION",
-      "sha256": "c8ed8ee9309b1a15b0b399ab8adc82ccef11b0c70103150f02ee31cd5096364d",
+      "sha256": "aaeafb95d18390190df1fc406374d0115445280baa4430772fe696f695bd384a",
       "mode": "100644"
     },
     {
@@ -125,7 +125,7 @@
     {
       "path": "skills/operations/procedures/code-review/index.md",
       "source": "skills/operations/procedures/code-review/index.md",
-      "sha256": "473b9ee26d08f6a7962b3edafb8fe375d9be3da87cfdc08fe7a9196e881cf2cb",
+      "sha256": "31f9c8f242cdaa18713531dedbea6952c0c540b4cbf1c3c1e93b304740208582",
       "mode": "100644"
     },
     {
@@ -137,7 +137,7 @@
     {
       "path": "skills/operations/procedures/code-review/references/review-method.md",
       "source": "skills/operations/procedures/code-review/references/review-method.md",
-      "sha256": "9afc0984ecfcc216a84d2cb8ab576b75155772b124637ef08eaaef99815c63c6",
+      "sha256": "74e17123bf2008e74e3dce5988277c59915a779fd05238f73d369c43d34c2b80",
       "mode": "100644"
     },
     {
@@ -563,7 +563,7 @@
     {
       "path": "skills/operations/references/orchestration.md",
       "source": "skills/operations/references/orchestration.md",
-      "sha256": "2ce7e8aa83737ad0b260d029f96d41d47b2418d5eadc2c159daeed0daad1296f",
+      "sha256": "eb72c58cb6d6d868b49d1ea77d4da14b38da84769317442fe16df424708e1141",
       "mode": "100644"
     },
     {
@@ -593,7 +593,7 @@
     {
       "path": "skills/operations/references/verification.md",
       "source": "skills/operations/references/verification.md",
-      "sha256": "a5f04f6cad50a012cce3b38d983f48042203e83026f42cbbecc068abb3242038",
+      "sha256": "7025c2ce250b079e60de30aa87f7e61cbd5d6951249590563db1ed14b033f44f",
       "mode": "100644"
     },
     {
