@@ -32,14 +32,17 @@ conditions, not the intensity of wording or an invented probability.
 Label every finding `blocking` or `note`:
 
 - **blocking:** breaks an acceptance criterion, loses data, or opens a security
-  hole on a reachable path with a named reaching input or event (who can supply
+  hole on a reachable path with a named reaching input or event that the
+  system's real users, deployment, and data sources can produce (who can supply
   the value at the reviewed boundary, an untrusted caller included, and what
   enforces a limit there; or an event such as a restart between two writes or
-  two concurrent calls). Only `blocking` findings fail the round.
+  two concurrent calls the deployment actually makes). Only `blocking` findings
+  fail the round.
 - **note:** everything else, including speculative edge cases, style or cleanup
-  suggestions, and any case where no reaching input or event can be named (such
-  as a value only a fake in place of the real producer could supply). A `note`
-  never fails the round.
+  suggestions, any case where no reaching input or event can be named (such
+  as a value only a fake in place of the real producer could supply), and
+  triggers outside that real use (such as a millisecond race or a multi-user
+  collision in a single-user tool). A `note` never fails the round.
 
 Check proportionality: report when the diff has grown far past what the Issue
 needs. Do not compel a major restructure to demonstrate rigor. An optional
@@ -68,8 +71,8 @@ area, stop patching in place: split that part into its own Issue or redesign
 it, and report to the user.
 
 Before accepting any `blocking` finding, verify that a concrete input or event
-can reach the failure at the reviewed boundary and cause a `blocking`
-consequence; otherwise treat it as a `note`.
+the system's real use can produce reaches the failure at the reviewed boundary
+and causes a `blocking` consequence; otherwise treat it as a `note`.
 
 When an accepted finding is one case of a boundary contract (a parser, a mapping
 from an input to a published value, a state or verdict table), do not request a
