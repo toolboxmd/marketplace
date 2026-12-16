@@ -145,12 +145,19 @@ canonical clone or released artifact root, or its
 
 OpenCode loads that module and the plugin appends the Project Direction block to
 the model's system prompt on every request in the session's working directory.
-It runs `bin/project-direction hook --host opencode` beside the link's canonical
-target with a synthetic `SessionStart` input, so OpenCode receives the payload
-the Codex hook emits, including the `not_in_repository` and `uninitialized`
-verdicts. Any loader failure leaves the system prompt unchanged and logs one
-`agentsmd-project-direction:` line to stderr. Start a fresh OpenCode session
-after install; a running session keeps its loaded plugins.
+The first successful payload for a session id is reused byte for byte on later
+model calls in that process, including after a commit. A different session id
+loads its own payload. No OpenCode consumer reads a refreshed `git.head.sha`
+from this text, and appending a second copy would rewrite the system prompt, so
+the plugin does not deliver refreshed Git facts again. Agents inspect Git
+themselves before they mutate. The plugin runs `bin/project-direction hook
+--host opencode` beside the link's canonical target with a synthetic
+`SessionStart` input on that first delivery, so OpenCode receives the payload
+the Codex hook emits at session start, including the `not_in_repository` and
+`uninitialized` verdicts. Any loader failure leaves the system prompt unchanged
+and logs one `agentsmd-project-direction:` line to stderr. A later call can
+still deliver the first success. Start a fresh OpenCode session after install;
+a running session keeps its loaded plugins.
 
 One module serves both OpenCode plugin APIs. Its default export is
 `{id, server, setup}`: OpenCode 1.x calls `server`, and OpenCode 2.x calls
@@ -236,7 +243,9 @@ errors and timeout. It uses a
 fake CLI and spends no model quota. `python3 -m unittest tests.test_opencode_plugin -v`
 runs the plugin module under Node through both the 1.x `server` and the 2.x
 `setup` hooks against a fixture repository and asserts that
-the appended system entry equals the loader payload byte for byte, that an
+the appended system entry equals the loader payload byte for byte, that two
+model calls in one session stay byte-identical when a commit lands between
+them while another session id still receives the new `HEAD`, that an
 installed link resolves the canonical loader, and that an unreachable or failing
 loader leaves the system prompt unchanged. It skips when `node` is absent. The full repository and versionctl suites
 remain the deterministic release gates.
@@ -252,7 +261,7 @@ exists, as defined by root `AGENTS.md`.
 OpenCode does not reproduce Codex app-native task coordination, memory,
 connectors, computer/browser UI tools or lifecycle hooks. The plugin covers
 system-prompt delivery only; it reproduces no `UserPromptSubmit` or subagent
-refresh semantics. The loader context it appends ends with the per-turn
-conversation reminder, so the reminder rides every request. Harness-native tools and
+refresh semantics. The loader context it appends ends with the conversation
+reminder, so the reminder rides every request as part of that frozen payload. Harness-native tools and
 permissions remain OpenCode's responsibility; AgentsMD supplies the shared
 operating contract and the narrow CLI handoff.

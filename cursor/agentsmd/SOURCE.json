@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "agentsmd",
-  "release": "v17.11.8",
-  "commit": "7601b83ceab40d1a0efa10f35ff5e883124c4c7e",
+  "release": "v17.11.9",
+  "commit": "1d75d8cff78993eba8b84f5b254e1b501a840ee2",
   "projectRecord": {
     "path": ".toolboxmd/project.json",
     "sha256": "80e880c774fa1fe5be812b1b00477ded339e7be52b06f6c6175bce41b490a5d7"
@@ -59,7 +59,7 @@
     {
       "path": "VERSION",
       "source": "VERSION",
-      "sha256": "aaeafb95d18390190df1fc406374d0115445280baa4430772fe696f695bd384a",
+      "sha256": "b24e7bf491f08439f6407fae5116c85e68c43ad30462687a98547edff91b8a89",
       "mode": "100644"
     },
     {
@@ -89,7 +89,7 @@
     {
       "path": "docs/opencode.md",
       "source": "docs/opencode.md",
-      "sha256": "a9fb71e5fe1c1ae08d49ae474c7c59a89b0c1bfa359741233414e6fe4238146a",
+      "sha256": "d7bbf25dcbda0f061e0a11b3f4473570b1740c6117f225c310a87289aaf292d7",
       "mode": "100644"
     },
     {
