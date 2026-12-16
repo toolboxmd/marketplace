@@ -52,6 +52,10 @@ or assign one challenger whose only job is
 to make the work succeed. Report only a
 negative result that survives that attempt, and include the attempts.
 
+An unevidenced stop on a premise the brief already judged is not a negative
+result: it is a failed round. Re-dispatch with an explicit model choice or a
+narrower first probe, never with the same kit and the same prose.
+
 Integrate reviewed components as they become ready under the one-final-approval-
 PR contract. Preserve accepted outputs promptly in their authorized durable owner.
 A disposable worker's confident transcript is not durable delivery evidence.
