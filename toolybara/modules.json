@@ -4,16 +4,12 @@
     {
       "id": "agentsmd",
       "github": "toolboxmd/agentsmd",
-      "category": "Developer Tools",
-      "cursorRuntime": [],
-      "cursor": true
+      "category": "Developer Tools"
     },
     {
       "id": "agent-observer",
       "github": "toolboxmd/agent-observer",
-      "category": "Developer Tools",
-      "cursorRuntime": [],
-      "cursor": false
+      "category": "Developer Tools"
     }
   ]
 }

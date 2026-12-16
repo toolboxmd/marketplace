@@ -123,47 +123,22 @@ class PublishedCatalogTests(unittest.TestCase):
             self.assertEqual(source["sha"], by_name[plugin["name"]]["sha"])
 
     def test_agentsmd_project_record_publication(self) -> None:
-        generated_source = _load("cursor/agentsmd/SOURCE.json")
-        project_record = _load("cursor/agentsmd/.toolboxmd/project.json")
-        agentsmd_version = (ROOT / "cursor/agentsmd/VERSION").read_text().strip()
-        agentsmd_release = f"v{agentsmd_version}"
-        agentsmd_sha = generated_source["commit"]
-        agentsmd_description = project_record["outcome"]
         by_name = {p["name"]: p for p in CATALOG["plugins"]}
+        agentsmd_entry = by_name["agentsmd"]
+        agentsmd_release = agentsmd_entry["release"]
+        agentsmd_sha = agentsmd_entry["sha"]
+        agentsmd_description = agentsmd_entry["description"]
 
-        self.assertEqual(generated_source["project"], "agentsmd")
-        self.assertEqual(generated_source["release"], agentsmd_release)
+        self.assertRegex(agentsmd_release, r"^v[0-9]+\.[0-9]+\.[0-9]+$")
         self.assertRegex(agentsmd_sha, SHA_RE)
-        self.assertEqual(by_name["agentsmd"]["release"], agentsmd_release)
-        self.assertEqual(by_name["agentsmd"]["sha"], agentsmd_sha)
-        self.assertEqual(by_name["agentsmd"]["description"], agentsmd_description)
-        self.assertEqual(by_name["agentsmd"]["kind"], "agent-module")
+        self.assertEqual(agentsmd_entry["kind"], "agent-module")
         self.assertEqual(
-            by_name["agentsmd"]["projectRecord"],
-            generated_source["projectRecord"],
-        )
-        self.assertEqual(
-            hashlib.sha256(
-                (ROOT / "cursor/agentsmd/.toolboxmd/project.json").read_bytes()
-            ).hexdigest(),
-            generated_source["projectRecord"]["sha256"],
-        )
-        self.assertEqual(
-            generated_source["projectRecord"]["path"],
+            agentsmd_entry["projectRecord"]["path"],
             ".toolboxmd/project.json",
         )
-        for published in generated_source["files"]:
-            path = ROOT / "cursor/agentsmd" / published["path"]
-            with self.subTest(published_path=published["path"]):
-                self.assertTrue(path.is_file())
-                self.assertEqual(
-                    hashlib.sha256(path.read_bytes()).hexdigest(),
-                    published["sha256"],
-                )
-                self.assertEqual(
-                    f"100{path.stat().st_mode & 0o777:o}",
-                    published["mode"],
-                )
+        self.assertRegex(agentsmd_entry["projectRecord"]["sha256"], r"^[0-9a-f]{64}$")
+        self.assertFalse((ROOT / "cursor").exists())
+        self.assertFalse((ROOT / ".cursor-plugin").exists())
 
         for index_path, records_release in (
             (".agents/plugins/marketplace.json", True),

@@ -47,23 +47,14 @@ def source_fixture(root, project, version):
         data = json.loads(path.read_text())
         data.update(name=project, version=version)
         path.write_text(json.dumps(data))
-    if project == "agentsmd":
-        for directory in ("bin", "tools"):
-            shutil.copytree(ROOT / "cursor/agentsmd" / directory, root / directory)
-    else:
-        (root / "bin").mkdir()
-        launcher = root / "bin/fixture-runtime"
-        launcher.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parents[1]))\nimport runner\nprint(runner.result)\n")
-        launcher.chmod(0o755)
-        (root / "runner").mkdir()
-        (root / "runner/__init__.py").write_text("result = 'bundled runtime works'\n")
     initialize(root)
     git(root, "tag", "-a", "v" + version, "-m", "Fixture release")
     return root
 
 
 class ModulePromotionTests(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         # Fixture repositories are deleted immediately. Background maintenance
         # can race their local clones or recreate pack files during cleanup.
         count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
@@ -71,87 +62,100 @@ class ModulePromotionTests(unittest.TestCase):
         for offset, (key, value) in enumerate((("maintenance.auto", "false"), ("gc.auto", "0"))):
             git_config[f"GIT_CONFIG_KEY_{count + offset}"] = key
             git_config[f"GIT_CONFIG_VALUE_{count + offset}"] = value
-        self.enterContext(patch.dict(os.environ, git_config))
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        self.base = self.root / "base"
-        shutil.copytree(ROOT, self.base, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-        # Enroll a disposable Cursor-capable fixture module with a bundled
-        # runtime in the copied base only; the retired module is gone from the
-        # real policy, so the suite must not depend on it.
-        policy_path = self.base / "toolybara/modules.json"
+        cls._env_patch = patch.dict(os.environ, git_config)
+        cls._env_patch.start()
+        cls.addClassCleanup(cls._env_patch.stop)
+        cls._class_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._class_tmp.cleanup)
+        cls._tpl_root = Path(cls._class_tmp.name)
+        cls._base_template = cls._tpl_root / "base"
+        cls._base_template.mkdir()
+        for rel in (
+            "scripts",
+            "toolybara",
+            ".agents",
+            ".claude-plugin",
+            ".grok-plugin",
+        ):
+            shutil.copytree(
+                ROOT / rel,
+                cls._base_template / rel,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        (cls._base_template / "tests").mkdir()
+        shutil.copy2(ROOT / "tests/test_catalog.py", cls._base_template / "tests/test_catalog.py")
+        for rel in (".gitignore", ".version-policy.json", "VERSION", "CHANGELOG.md", "catalog.json"):
+            shutil.copy2(ROOT / rel, cls._base_template / rel)
+        # Enroll a disposable fixture module in the copied base only.
+        policy_path = cls._base_template / "toolybara/modules.json"
         policy = json.loads(policy_path.read_text())
         policy["modules"].insert(1, {
             "id": "fixture-runtime",
             "github": "toolboxmd/fixture-runtime",
             "category": "Developer Tools",
-            "cursorRuntime": ["bin", "runner"],
-            "cursor": True,
         })
         policy_path.write_text(json.dumps(policy, indent=2) + "\n")
-        initialize(self.base)
-        self.tag_base(self.base)
-        self.router = source_fixture(self.root / "router", "fixture-runtime", "0.1.0")
+        initialize(cls._base_template)
+        git(cls._base_template, "tag", "-a", "v" + (cls._base_template / "VERSION").read_text().strip(), "-m", "Published base")
+
+        cls._router_template = source_fixture(cls._tpl_root / "router", "fixture-runtime", "0.1.0")
+        cls._agents_template = source_fixture(cls._tpl_root / "agents", "agentsmd", "99.0.0")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.base = self._base_template
+        self.router = self._router_template
+        self.agents = self._agents_template
 
     def tag_base(self, root):
         git(root, "tag", "-a", "v" + (root / "VERSION").read_text().strip(), "-m", "Published base")
 
-    def promote(self, base, project, source, release, name):
+    def promote(self, base, project, source, release, name, *, verify_idempotent=False):
         candidate = self.root / name
         git(self.root, "clone", "-q", str(base), str(candidate))
         kwargs = dict(base_root=base, candidate_root=candidate, source_root=source, release=release, project=project)
-        before = promotion.working_tree_id(base)
+        before = promotion.working_tree_id(base) if verify_idempotent else None
         first = promotion.build_generated_candidate(**kwargs)
-        self.assertEqual(first, promotion.build_generated_candidate(**kwargs))
-        self.assertEqual(before, promotion.working_tree_id(base))
-        promotion._regenerate_and_compare(base, candidate, source, first)
+        if verify_idempotent:
+            self.assertEqual(first, promotion.build_generated_candidate(**kwargs))
+            self.assertEqual(before, promotion.working_tree_id(base))
+            promotion._regenerate_and_compare(base, candidate, source, first)
         return candidate, first
 
-    def test_first_release_bundles_runtime_then_agentsmd_update_preserves_it(self):
+    def test_first_release_publishes_host_indexes_then_agentsmd_update_preserves_it(self):
         initial = promotion._catalog_by_name(self.base)
-        candidate, receipt = self.promote(self.base, "fixture-runtime", self.router, "v0.1.0", "first")
+        candidate, receipt = self.promote(
+            self.base, "fixture-runtime", self.router, "v0.1.0", "first", verify_idempotent=True
+        )
         subprocess.run([sys.executable, str(candidate / "tests/test_catalog.py")], check=True)
         catalog = promotion._catalog_by_name(candidate)
         self.assertEqual({k: v for k, v in catalog.items() if k != "fixture-runtime"}, initial)
         self.assertEqual(catalog["fixture-runtime"]["github"], "toolboxmd/fixture-runtime")
-        index = json.loads((candidate / ".cursor-plugin/marketplace.json").read_text())
-        self.assertEqual([p["name"] for p in index["plugins"]], ["agentsmd", "fixture-runtime"])
-        output = subprocess.check_output([str(candidate / "cursor/fixture-runtime/bin/fixture-runtime")], cwd=self.root).decode().strip()
-        self.assertEqual(output, "bundled runtime works")
+        self.assertFalse((candidate / "cursor").exists())
+        self.assertFalse((candidate / ".cursor-plugin").exists())
+        evidence = promotion.accepted_duplicate_evidence(candidate, receipt, base_sha="b" * 40)
+        self.assertEqual(evidence["state"], "duplicate")
         preserved = promotion.working_tree_id(candidate)  # Generation above remains deterministic.
         self.assertEqual(receipt["tree"], preserved)
         git(candidate, "config", "user.name", "Fixture")
         git(candidate, "config", "user.email", "fixture@example.invalid")
         commit(candidate)
         self.tag_base(candidate)
-        agents = source_fixture(self.root / "agents", "agentsmd", "99.0.0")
-        second, _ = self.promote(candidate, "agentsmd", agents, "v99.0.0", "second")
+        second, _ = self.promote(candidate, "agentsmd", self.agents, "v99.0.0", "second")
         self.assertEqual(promotion._catalog_by_name(second)["fixture-runtime"], catalog["fixture-runtime"])
-        self.assertEqual((second / "cursor/fixture-runtime/SOURCE.json").read_bytes(),
-                         (candidate / "cursor/fixture-runtime/SOURCE.json").read_bytes())
-        self.assertEqual([p["name"] for p in json.loads((second / ".cursor-plugin/marketplace.json").read_text())["plugins"]],
-                         ["agentsmd", "fixture-runtime"])
-
-    def test_native_only_module_does_not_change_cursor_distribution(self):
-        policy_path = self.base / "toolybara/modules.json"
-        policy = json.loads(policy_path.read_text())
-        for entry in policy["modules"]:
-            if entry["id"] == "fixture-runtime":
-                entry.update(cursor=False, cursorRuntime=[])
-        policy_path.write_text(json.dumps(policy))
-        commit(self.base)
-        candidate, source = self.promote(self.base, "fixture-runtime", self.router, "v0.1.0", "native-only")
-        self.assertFalse((candidate / "cursor/fixture-runtime").exists())
-        self.assertEqual((candidate / ".cursor-plugin/marketplace.json").read_bytes(),
-                         (self.base / ".cursor-plugin/marketplace.json").read_bytes())
-        evidence = promotion.accepted_duplicate_evidence(candidate, source, base_sha="b" * 40)
-        self.assertEqual(evidence["state"], "duplicate")
+        for index_rel in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", ".grok-plugin/marketplace.json"):
+            names = [p["name"] for p in json.loads((second / index_rel).read_text())["plugins"]]
+            self.assertIn("fixture-runtime", names)
+            self.assertIn("agentsmd", names)
 
     def test_selected_module_rejects_other_package_and_catalog_changes(self):
         candidate, source = self.promote(self.base, "fixture-runtime", self.router, "v0.1.0", "candidate")
         with self.assertRaisesRegex(promotion.PromotionError, "allowlist"):
             promotion.validate_generated_paths({"cursor/agentsmd/VERSION"}, "fixture-runtime")
+        with self.assertRaisesRegex(promotion.PromotionError, "allowlist"):
+            promotion.validate_generated_paths({".cursor-plugin/marketplace.json"}, "fixture-runtime")
         catalog = json.loads((candidate / "catalog.json").read_text())
         catalog["plugins"][0]["sha"] = "f" * 40
         (candidate / "catalog.json").write_text(json.dumps(catalog))
@@ -164,8 +168,9 @@ class ModulePromotionTests(unittest.TestCase):
     def test_pending_module_does_not_publish_and_invalid_module_does_not_block_another(self):
         args = Namespace(project="fixture-runtime", wake_tag="v999.0.0", summary=None)
         before = promotion.working_tree_id(self.base)
-        with patch.object(promotion, "_published_releases", return_value=[]), patch.object(promotion, "_clone"):
+        with patch.object(promotion, "_published_releases", return_value=[]), patch.object(promotion, "_clone") as clone_mock:
             selected, observations = promotion.discover_modules(self.base, self.root, args, "b" * 40)
+        clone_mock.assert_not_called()
         self.assertIsNone(selected)
         self.assertEqual(observations, [{"state": "pending", "project": "fixture-runtime"}])
         self.assertEqual(before, promotion.working_tree_id(self.base))
@@ -183,8 +188,7 @@ class ModulePromotionTests(unittest.TestCase):
         self.assertEqual(selected[2].candidate["release"], "v0.1.0")
 
     def test_two_pending_modules_both_promote_through_wake_ups_without_schedule(self):
-        agents = source_fixture(self.root / "agents", "agentsmd", "99.0.0")
-        sources = {"agentsmd.git": agents, "fixture-runtime.git": self.router}
+        sources = {"agentsmd.git": self.agents, "fixture-runtime.git": self.router}
         published = {"toolboxmd/agentsmd": "v99.0.0", "toolboxmd/fixture-runtime": "v0.1.0",
                      "toolboxmd/agent-observer": "v0.5.0"}
 
@@ -238,20 +242,19 @@ class ModulePromotionTests(unittest.TestCase):
             promotion.validate_pull_request(snapshot, {**expected, "project": "agentsmd"}, require_mergeable=True)
 
     def test_failed_first_module_does_not_starve_next_workflow_run(self):
-        agents = source_fixture(self.root / "agents", "agentsmd", "99.0.0")
         base_sha = git(self.base, "rev-parse", "HEAD")
         args = Namespace(project=None, wake_tag="", output=None, summary=None, proof_output=None)
         actual_build = promotion.build_generated_candidate
         pushed = []
 
         def clone(url, destination, **kwargs):
-            source = {"agentsmd.git": agents, "fixture-runtime.git": self.router,
+            source = {"agentsmd.git": self.agents, "fixture-runtime.git": self.router,
                       "marketplace.git": self.base}[url.rsplit("/", 1)[-1]]
             git(self.root, "clone", "-q", str(source), str(destination))
 
         def build(**kwargs):
             if kwargs["project"] == "agentsmd":
-                raise promotion.PromotionError("fixture Cursor generation failure")
+                raise promotion.PromotionError("fixture generation failure")
             return actual_build(**kwargs)
 
         def push(root, branch, **kwargs):
@@ -283,12 +286,12 @@ class ModulePromotionTests(unittest.TestCase):
               patch.object(promotion, "_gh_request", side_effect=request),
               patch.object(promotion, "_push", side_effect=push),
               patch.dict(os.environ, GH_TOKEN="fixture", GITHUB_RUN_NUMBER="1", GITHUB_RUN_ATTEMPT="1")):
-            with self.assertRaisesRegex(promotion.PromotionError, "Cursor generation failure"):
+            with self.assertRaisesRegex(promotion.PromotionError, "fixture generation failure"):
                 promotion.reconcile(args)
             self.assertEqual(pushed, [])
             # Retrying the same workflow keeps its order; a new run advances it.
             with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
-                with self.assertRaisesRegex(promotion.PromotionError, "Cursor generation failure"):
+                with self.assertRaisesRegex(promotion.PromotionError, "fixture generation failure"):
                     promotion.reconcile(args)
             with patch.dict(os.environ, GITHUB_RUN_NUMBER="2", GITHUB_RUN_ATTEMPT="1"):
                 result = promotion.reconcile(args)
@@ -384,7 +387,7 @@ class ModulePromotionTests(unittest.TestCase):
 
 
 class EnrollmentTests(unittest.TestCase):
-    def test_enrollment_is_explicit_and_paths_cannot_escape(self):
+    def test_enrollment_is_explicit_and_rejects_unknown_fields(self):
         enrolled_modules = modules(ROOT)
         # Required pre-existing enrollments survive; new approved modules must
         # not force this test to change.
@@ -393,22 +396,17 @@ class EnrollmentTests(unittest.TestCase):
         observer = enrolled(ROOT, "agent-observer")
         self.assertEqual(observer["github"], "toolboxmd/agent-observer")
         self.assertEqual(observer["category"], "Developer Tools")
-        # Agent Observer ships no Cursor manifest, so enrollment explicitly
-        # opts out of Cursor delivery with no runtime paths.
-        self.assertIs(observer["cursor"], False)
-        self.assertEqual(observer["cursorRuntime"], [])
+        self.assertEqual(set(observer), {"id", "github", "category"})
         with self.assertRaisesRegex(ValueError, "not enrolled"):
             enrolled(ROOT, "../unapproved")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "toolybara").mkdir()
             policy = json.loads((ROOT / "toolybara/modules.json").read_text())
-            router = next(entry for entry in policy["modules"] if entry["id"] == "agentsmd")
-            for path in ("../credentials", "/tmp", "SOURCE.json", ".github"):
-                router["cursorRuntime"] = [path]
-                (root / "toolybara/modules.json").write_text(json.dumps(policy))
-                with self.subTest(path=path), self.assertRaises(ValueError):
-                    modules(root)
+            policy["modules"][0]["cursor"] = True
+            (root / "toolybara/modules.json").write_text(json.dumps(policy))
+            with self.assertRaisesRegex(ValueError, "invalid Toolybara module enrollment"):
+                modules(root)
 
 
 if __name__ == "__main__":

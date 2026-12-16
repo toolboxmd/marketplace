@@ -46,6 +46,7 @@ jobs:
       - name: Check out the trusted Marketplace control plane
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
 
@@ -80,66 +81,16 @@ jobs:
 
       - name: Preserve execution proof and failure logs
         if: always() && steps.reconcile.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: toolybara-proof-${{ github.run_attempt }}
           path: ${{ runner.temp }}/toolybara-proof
           if-no-files-found: ignore
           retention-days: 7
 
-  validate:
+  finalize:
     needs: reconcile
     if: needs.reconcile.outputs.state == 'candidate'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the trusted base
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.reconcile.outputs.base_sha }}
-          fetch-depth: 0
-          path: control
-          persist-credentials: false
-
-      - name: Check out the exact candidate head
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.reconcile.outputs.head_sha }}
-          fetch-depth: 0
-          path: candidate
-          persist-credentials: false
-
-      - name: Retrieve proof only from this workflow run
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: toolybara-proof-${{ needs.reconcile.outputs.proof_attempt }}
-          path: ${{ runner.temp }}/toolybara-proof
-
-      - name: Validate the exact Toolybara candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          READ_TOKEN: ${{ github.token }}
-          TOOLYBARA_PROOF_DIGEST: ${{ needs.reconcile.outputs.proof_sha256 }}
-          TOOLYBARA_PROOF_ATTEMPT: ${{ needs.reconcile.outputs.proof_attempt }}
-        run: |
-          python3 control/scripts/toolybara_promotion.py validate \
-            --project "${{ needs.reconcile.outputs.project }}" \
-            --base-root control \
-            --candidate-root candidate \
-            --proof-file "$RUNNER_TEMP/toolybara-proof/proof.json" \
-            --pr-number "${{ needs.reconcile.outputs.pr_number }}" \
-            --base-sha "${{ needs.reconcile.outputs.base_sha }}" \
-            --head-sha "${{ needs.reconcile.outputs.head_sha }}" \
-            --release "${{ needs.reconcile.outputs.release }}" \
-            --source-sha "${{ needs.reconcile.outputs.source_sha }}" \
-            --record-sha256 "${{ needs.reconcile.outputs.record_sha256 }}" \
-            --marketplace-version "${{ needs.reconcile.outputs.marketplace_version }}" \
-            --summary "$GITHUB_STEP_SUMMARY"
-
-  finalize:
-    needs:
-      - reconcile
-      - validate
-    if: needs.validate.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the trusted base
@@ -175,7 +126,7 @@ jobs:
         run: test "$APP_SLUG" = "toolybara"
 
       - name: Retrieve proof only from this workflow run
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: toolybara-proof-${{ needs.reconcile.outputs.proof_attempt }}
           path: ${{ runner.temp }}/toolybara-proof

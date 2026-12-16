@@ -51,7 +51,7 @@ class ToolybaraBootstrapTests(unittest.TestCase):
                     "metadata": "read",
                     "pull_requests": "write",
                 },
-                "credentialRepositories": ["agentsmd", "marketplace"],
+                "credentialRepositories": ["agent-observer", "agentsmd", "marketplace"],
                 "repositorySettings": {
                     "allowAutoMerge": False,
                     "blockedDirectPushes": False,
@@ -84,7 +84,7 @@ class ToolybaraBootstrapTests(unittest.TestCase):
                 "librarySha256": (
                     "36ddf7aa3a7da152768664bddc48451a6a738f44840eb94e1c5cb014c531c02d"
                 ),
-                "namedRepositories": ["agentsmd", "marketplace"],
+                "namedRepositories": ["agent-observer", "agentsmd", "marketplace"],
                 "ok": True,
                 "prohibitedSettingsMutations": 0,
                 "trackedCredentialFindings": 0,
@@ -320,8 +320,12 @@ class ToolybaraBootstrapTests(unittest.TestCase):
             kind = "variable" if "/variables/" in endpoint else "secret"
             if endpoint.endswith("/repositories?per_page=100"):
                 return {
-                    "total_count": 2,
-                    "repositories": [{"name": "agentsmd"}, {"name": "marketplace"}],
+                    "total_count": 3,
+                    "repositories": [
+                        {"name": "agent-observer"},
+                        {"name": "agentsmd"},
+                        {"name": "marketplace"},
+                    ],
                 }
             return {"name": kind, "visibility": "selected"}
 
@@ -335,7 +339,7 @@ class ToolybaraBootstrapTests(unittest.TestCase):
         def extra_api(endpoint: str, *, allow_not_found: bool = False):
             response = exact_api(endpoint, allow_not_found=allow_not_found)
             if endpoint.endswith("/repositories?per_page=100"):
-                response["total_count"] = 3
+                response["total_count"] = 4
             return response
 
         with mock.patch.object(VERIFIER, "gh_api", side_effect=extra_api), mock.patch.object(

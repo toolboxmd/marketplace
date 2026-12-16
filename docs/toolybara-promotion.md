@@ -32,29 +32,19 @@ across upgrades and covers every module, despite its historical name.
 ## Enrollment
 
 `toolybara/modules.json` is reviewed control-plane policy. Each entry fixes a
-module id, exact ToolboxMD source repository, catalog category, whether Cursor
-delivery is supported, and any extra released paths needed by that Cursor
-package. Native Codex, Claude Code, and Grok Build packages use the complete
-source tree pinned by ingestion. Cursor packages include Skills plus approved
-runtime paths. AgentsMD retains its existing runtime adapter.
+module id, exact ToolboxMD source repository, and catalog category. Native
+Codex, Claude Code, and Grok Build packages use the complete source tree
+pinned by ingestion.
 
 Enrollment does not publish an unreleased module. The first valid release
 creates its catalog entry from this approved identity, then the same ingestion
-path owns later updates. Agent Observer is enrolled
-but waits for its first valid release. Agent Observer is native-host-only
-(`cursor: false`, empty `cursorRuntime`) because its source package at
-`task/1-codex-timeline` afe9d64 ships `.claude-plugin/plugin.json`,
-`.codex-plugin/plugin.json`, `.grok-plugin/plugin.json`,
-`.toolboxmd/project.json`, `bin/agent-observer`, `agent_observer/`, and
-`skills/agent-observer/SKILL.md` with no Cursor manifest; its native host
-indexes follow the released Project Record and Cursor distribution stays
-unchanged. Modules without Cursor support can set `cursor: false` and an empty
-`cursorRuntime`; their native host indexes follow the released Project Record.
+path owns later updates. AgentsMD and Agent Observer are enrolled and
+published; their native host indexes follow each released Project Record.
 
-Adding a module requires a reviewed policy change and, for Cursor delivery,
-its exact `cursor/<module>/*` path in `.toolboxmd/promotion-proof.json`. It does
-not require new promotion code, App access, or a host service. Private source
-repositories require separately granted read access and are not covered here.
+Adding a module requires a reviewed policy change in `toolybara/modules.json`.
+It does not require new promotion code, App access, or a host service. Private
+source repositories require separately granted read access and are not covered
+here.
 
 ## Reconciliation
 
@@ -88,10 +78,9 @@ The reconciliation job starts from the live `main` commit and independently:
    and proof from that same Git tree.
 4. Selects the newest valid candidate. An older or stale Wake Hint cannot
    override it.
-5. Generates the selected module's catalog and native host indexes, plus its
-   Cursor package when enabled, in an ephemeral Marketplace clone. Other
-   module records, Cursor entries, and packages remain unchanged.
-6. Applies exactly one Marketplace patch transition with `versionctl`.
+5. Generates the selected module's catalog and native host indexes in an
+   ephemeral Marketplace clone. Other module records remain unchanged.
+6. Applies exactly one Marketplace patch transition with `marketplace_version.py`.
 7. Freezes the final generated commit, including its version transition, before
    proof. A retained equivalent branch is checked out at its exact existing SHA
    before execution; tree equivalence never substitutes for commit identity.
@@ -147,8 +136,6 @@ Only these paths may change:
 - `.agents/plugins/marketplace.json`
 - `.claude-plugin/marketplace.json`
 - `.grok-plugin/marketplace.json`
-- `.cursor-plugin/marketplace.json`
-- `cursor/<selected-module>/**`, only when admitted by the trusted proof policy
 - `VERSION`
 - `CHANGELOG.md`
 
@@ -157,24 +144,23 @@ outside the generated allowlist.
 
 ## Validation and trusted finalization
 
-The validation job checks out the trusted base and exact candidate head into
-separate directories. It reads the live pull request and proves the Toolybara
-actor, expected repository and branch, open state, base, exact head SHA,
-generated-file allowlist, current newest Eligible Release, peeled source
-commit, record digest, module/repository identity, catalog identity, all other
-module records and packages, one patch transition, and `versionctl release-check`. It authenticates and reuses
-the exact reconciliation execution record for deterministic regeneration and
-complete tests. No tests execute again in validation or ordinary finalization.
+The Trusted Final Job (`finalize`) checks out the trusted base and exact
+candidate head into separate directories. It reads the live pull request and
+proves the Toolybara actor, expected repository and branch, open state, base,
+exact head SHA, mergeability, generated-file allowlist, current newest Eligible
+Release, peeled source commit, record digest, module/repository identity,
+catalog identity, all other module records and packages, one patch transition,
+and `marketplace_version.py release-check`. It authenticates and reuses the
+exact reconciliation execution record for deterministic regeneration and
+complete tests, so no tests execute again in ordinary finalization.
 
-The Trusted Final Job reuses the same complete execution proof and repeats the
-live checks with mergeability required,
-rereads the pull request and live `main`, and mints a fresh Toolybara token. It
-calls GitHub's pull-request merge API with `merge_method: squash` and the exact
-validated `sha`. It rereads the merged pull request and requires Toolybara to be
-the merge actor. If `main` moved in the final API race window, it checks out the
-actual squash parent and fully revalidates the generated-only merged state
-against that parent before creating the annotated version tag and GitHub
-Release.
+After validation passes, it rereads the pull request and live `main`, and mints
+a fresh Toolybara token. It calls GitHub's pull-request merge API with
+`merge_method: squash` and the exact validated `sha`. It rereads the merged
+pull request and requires Toolybara to be the merge actor. If `main` moved in
+the final API race window, it checks out the actual squash parent and fully
+revalidates the generated-only merged state against that parent before creating
+the annotated version tag and GitHub Release.
 
 If the head, base, actor, branch, candidate, or generated scope changes before
 the merge call, the job fails and leaves the pull request open. If release
@@ -192,11 +178,6 @@ Only completed promotions send wake-ups, so a run with nothing pending
 finalizes nothing and ends the chain. A failed wake-up check leaves the
 released promotion intact and is reported in the job summary.
 
-For AgentsMD only, after the Toolybara promotion is released, the job comments
-on and closes pull request #15 as a superseded manual proposal. It states explicitly that #15 was
-not merged and was not automatic delivery, then rereads #15 to prove it is
-closed and unmerged.
-
 ## Exact candidate proof
 
 `.toolboxmd/promotion-proof.json` is the reviewed generated-promotion scope. It
@@ -205,7 +186,7 @@ permissions, unknown paths and unrelated Project records cannot expand this lane
 The cumulative trusted-base-to-candidate diff is admitted independently of proof.
 
 The shared implementation is vendored unchanged from AgentsMD commit
-`5ce0dd9cefaf31c8c14ef637bc71c5038f4aadb4`, with its source and byte digest in
+`08be2596ad0e4dd16f15570b57b269424a22baee`, with its source and byte digest in
 `scripts/vendor/agentsmd-scoped-proof.json`. The source interface is
 `docs/scoped-proof.md`, schema 1, `run` and `validate_complete`. Marketplace loads
 both adapter and policy from its pinned trusted base, never from PR-selected

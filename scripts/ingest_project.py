@@ -24,6 +24,7 @@ SCHEMA_ID = (
     "v0.3.0/schemas/project-record-v1.schema.json"
 )
 PROJECT_KEYS = {"$schema", "id", "kind", "outcome", "factSources"}
+JSON_DELIVERY_HOSTS = frozenset((*MARKETPLACE_HOSTS, "package"))
 FACT_SOURCE_KEYS = {
     "version",
     "delivery",
@@ -79,6 +80,10 @@ def _read_tree_bytes(source: Path, commit: str, relative_path: str) -> bytes:
 
 def _read_tree_json(source: Path, commit: str, relative_path: str) -> dict:
     raw = _read_tree_bytes(source, commit, relative_path)
+    return _parse_json_object(raw, relative_path)
+
+
+def _parse_json_object(raw: bytes, relative_path: str) -> dict:
     try:
         value = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -86,6 +91,58 @@ def _read_tree_json(source: Path, commit: str, relative_path: str) -> dict:
     if not isinstance(value, dict):
         raise IngestionError(f"expected a JSON object in {relative_path}")
     return value
+
+
+def _tree_blobs(source: Path, commit: str) -> dict[str, tuple[str, str]]:
+    """Map every path in commit's tree to (mode, blob_sha) in one git call."""
+    result = subprocess.run(
+        ["git", "-C", str(source), "ls-tree", "-r", "-z", commit],
+        capture_output=True,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise IngestionError(f"git ls-tree failed for {commit}: {detail}")
+    blobs: dict[str, tuple[str, str]] = {}
+    for entry in result.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, raw_path = entry.split(b"\t", 1)
+        mode_text, kind, obj_sha = meta.decode("ascii").split(" ", 2)
+        if kind == "blob":
+            blobs[raw_path.decode("utf-8", errors="strict")] = (mode_text, obj_sha)
+    return blobs
+
+
+def _read_blobs_batch(
+    source: Path,
+    object_ids: list[str],
+) -> dict[str, bytes]:
+    """Read multiple Git blob objects in a single `git cat-file --batch` call."""
+    if not object_ids:
+        return {}
+    unique_ids = list(dict.fromkeys(object_ids))
+    result = subprocess.run(
+        ["git", "-C", str(source), "cat-file", "--batch"],
+        input=("\n".join(unique_ids) + "\n").encode("ascii"),
+        capture_output=True,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise IngestionError(f"git cat-file --batch failed: {detail}")
+    data = result.stdout
+    pos = 0
+    contents: dict[str, bytes] = {}
+    for oid in unique_ids:
+        nl = data.index(b"\n", pos)
+        header = data[pos:nl].decode("ascii")
+        pos = nl + 1
+        parts = header.split()
+        if len(parts) < 3 or parts[1] == "missing":
+            raise IngestionError(f"missing released object {oid}")
+        size = int(parts[2])
+        contents[oid] = data[pos : pos + size]
+        pos += size + 1  # trailing newline after each object payload
+    return contents
 
 
 def _path_list(value: object, field: str) -> list[str]:
@@ -139,31 +196,58 @@ def _validate_record(record: dict, project_id: str) -> dict:
 
 
 def _resolve_commit(source: Path, release: str) -> str:
-    _git(source, "show-ref", "--verify", f"refs/tags/{release}")
-    commit = _git(source, "rev-parse", f"refs/tags/{release}^{{commit}}")
+    commit = _git(source, "rev-parse", "--verify", f"refs/tags/{release}^{{commit}}")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise IngestionError(f"release did not resolve to a full commit: {release}")
     return commit
 
 
-def _load_candidate(
+def _load_candidate_with_tree(
     source: Path,
     project_id: str,
     release: str,
-) -> tuple[dict, str, str]:
+) -> tuple[dict, str, str, dict[str, tuple[str, str]], dict[str, bytes]]:
     commit = _resolve_commit(source, release)
-    record_bytes = _read_tree_bytes(source, commit, RECORD_PATH)
-    try:
-        record = json.loads(record_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise IngestionError(f"malformed JSON in {RECORD_PATH}: {error}") from error
-    if not isinstance(record, dict):
-        raise IngestionError("Project Record must be a JSON object")
+    tree = _tree_blobs(source, commit)
+
+    if RECORD_PATH not in tree:
+        raise IngestionError(f"missing released file {RECORD_PATH}")
+    record_bytes = _read_blobs_batch(source, [tree[RECORD_PATH][1]])[tree[RECORD_PATH][1]]
+    record = _parse_json_object(record_bytes, RECORD_PATH)
     sources = _validate_record(record, project_id)
 
     version_path = _safe_path(sources["version"])
+    if version_path not in tree:
+        raise IngestionError(f"missing released file {version_path}")
+
+    json_delivery_paths: list[tuple[str, str]] = []
+    for host, path in sources["delivery"].items():
+        safe = _safe_path(path)
+        if host in JSON_DELIVERY_HOSTS:
+            if safe not in tree:
+                raise IngestionError(f"missing released file {safe}")
+            json_delivery_paths.append((host, safe))
+        else:
+            prefix = safe.rstrip("/") + "/"
+            if safe not in tree and not any(
+                tree_path.startswith(prefix) for tree_path in tree
+            ):
+                raise IngestionError(f"missing released file {safe}")
+
+    for field in ("skills", "documentation", "requirements", "proof"):
+        for path in sources.get(field, []):
+            safe = _safe_path(path)
+            if safe not in tree:
+                raise IngestionError(f"missing released file {safe}")
+
+    needed_oids = [tree[version_path][1]] + [
+        tree[path][1] for _, path in json_delivery_paths
+    ]
+    blobs = _read_blobs_batch(source, needed_oids)
+    blobs[tree[RECORD_PATH][1]] = record_bytes
+
     try:
-        version = _read_tree_bytes(source, commit, version_path).decode("utf-8").strip()
+        version = blobs[tree[version_path][1]].decode("utf-8").strip()
     except UnicodeDecodeError as error:
         raise IngestionError(f"version source is not UTF-8: {version_path}") from error
     if not VERSION_RE.fullmatch(version):
@@ -173,8 +257,8 @@ def _load_candidate(
             f"release ref {release!r} does not match version source {version!r}"
         )
 
-    for host, path in sources["delivery"].items():
-        manifest = _read_tree_json(source, commit, path)
+    for host, path in json_delivery_paths:
+        manifest = _parse_json_object(blobs[tree[path][1]], path)
         name = manifest.get("name")
         valid_name = name == project_id or (
             host == "package" and isinstance(name, str)
@@ -185,11 +269,16 @@ def _load_candidate(
         if manifest.get("version") != version:
             raise IngestionError(f"delivery version mismatch in {path}")
 
-    for field in ("skills", "documentation", "requirements", "proof"):
-        for path in sources.get(field, []):
-            _read_tree_bytes(source, commit, path)
-
     digest = hashlib.sha256(record_bytes).hexdigest()
+    return record, commit, digest, tree, blobs
+
+
+def _load_candidate(
+    source: Path,
+    project_id: str,
+    release: str,
+) -> tuple[dict, str, str]:
+    record, commit, digest, _, _ = _load_candidate_with_tree(source, project_id, release)
     return record, commit, digest
 
 

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
@@ -20,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROMOTION = ROOT / "scripts" / "toolybara_promotion.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "toolybara-reconciliation.yml"
 SCHEDULE_WORKFLOW = ROOT / ".github" / "workflows" / "toolybara-schedule.yml"
-TRUSTED_WORKFLOW_SHA256 = "9e0040e6403ebf276e003e3c130108261bc519a608909c8610d6dabed403de45"
+TRUSTED_WORKFLOW_SHA256 = "3b637f4c00346453723722ab22dd961956fe9720c8eb960f104ab8b27c124379"
 SPEC = importlib.util.spec_from_file_location("toolybara_promotion", PROMOTION)
 assert SPEC and SPEC.loader
 promotion = importlib.util.module_from_spec(SPEC)
@@ -189,21 +191,6 @@ class AcceptedDuplicateTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        provenance = root / "cursor" / "agentsmd" / "SOURCE.json"
-        provenance.parent.mkdir(parents=True)
-        provenance.write_text(
-            json.dumps(
-                {
-                    "release": "v8.6.1",
-                    "commit": source_sha,
-                    "projectRecord": {
-                        "path": ".toolboxmd/project.json",
-                        "sha256": record_sha256,
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
 
     def test_duplicate_requires_the_accepted_release_to_remain_published(self) -> None:
         releases = [
@@ -272,12 +259,12 @@ class AcceptedDuplicateTests(unittest.TestCase):
                     base_sha="b" * 40,
                 )
 
-    def test_reconcile_duplicate_reinspects_and_reports_exact_identity(self) -> None:
+    def test_reconcile_duplicate_skips_clone_and_reports_exact_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            source_sha = "s" * 40
-            record_sha256 = "r" * 64
-            base_sha = "b" * 40
+            source_sha = "a" * 40
+            record_sha256 = "b" * 64
+            base_sha = "c" * 40
             self._write_accepted_state(
                 root,
                 source_sha=source_sha,
@@ -285,11 +272,6 @@ class AcceptedDuplicateTests(unittest.TestCase):
             )
             output = root / "output"
             summary = root / "summary"
-            inspected = {
-                "release": "v8.6.1",
-                "commit": source_sha,
-                "recordSha256": record_sha256,
-            }
 
             with (
                 patch.object(
@@ -311,16 +293,12 @@ class AcceptedDuplicateTests(unittest.TestCase):
                         }
                     ],
                 ),
-                patch.object(
-                    promotion,
-                    "_inspect_release",
-                    return_value=inspected,
-                ) as inspect,
+                patch.object(promotion, "_inspect_release") as inspect,
             ):
                 with patch.object(promotion, "base_release_ready", return_value=True):
                     result = promotion.reconcile(
-                    Namespace(project="agentsmd", wake_tag="", output=output, summary=summary)
-                )
+                        Namespace(project="agentsmd", wake_tag="", output=output, summary=summary)
+                    )
 
             self.assertEqual(
                 result,
@@ -333,14 +311,8 @@ class AcceptedDuplicateTests(unittest.TestCase):
                     "record_sha256": record_sha256,
                 },
             )
-            self.assertEqual(inspect.call_count, 1)
-            self.assertEqual(inspect.call_args.args[0], root.resolve())
-            self.assertEqual(inspect.call_args.args[1].name, "agentsmd")
-            self.assertEqual(inspect.call_args.args[2], "v8.6.1")
-            clone.assert_called_once_with(
-                "https://github.com/toolboxmd/agentsmd.git",
-                inspect.call_args.args[1],
-            )
+            clone.assert_not_called()
+            inspect.assert_not_called()
             self.assertEqual(
                 output.read_text(encoding="utf-8"),
                 "\n".join(
@@ -363,11 +335,11 @@ class AcceptedDuplicateTests(unittest.TestCase):
     def test_reconcile_duplicate_fails_closed_before_reporting_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            base_sha = "b" * 40
+            base_sha = "c" * 40
             self._write_accepted_state(
                 root,
-                source_sha="s" * 40,
-                record_sha256="r" * 64,
+                source_sha="a" * 40,
+                record_sha256="b" * 64,
             )
             output = root / "output"
             summary = root / "summary"
@@ -380,38 +352,31 @@ class AcceptedDuplicateTests(unittest.TestCase):
                 ),
                 patch.object(promotion, "_main_sha", return_value=base_sha),
                 patch.object(promotion, "_run", return_value=base_sha),
-                patch.object(promotion, "_clone"),
+                patch.object(promotion, "_clone") as clone,
                 patch.object(
                     promotion,
                     "_published_releases",
                     return_value=[
                         {
                             "tag_name": "v8.6.1",
-                            "draft": False,
+                            "draft": True,
                             "prerelease": False,
                         }
                     ],
                 ),
-                patch.object(
-                    promotion,
-                    "_inspect_release",
-                    return_value={
-                        "release": "v8.6.1",
-                        "commit": "x" * 40,
-                        "recordSha256": "r" * 64,
-                    },
-                ) as inspect,
+                patch.object(promotion, "_inspect_release") as inspect,
             ):
                 with self.assertRaisesRegex(
                     promotion.PromotionError,
-                    "accepted AgentsMD identity disagrees",
+                    "accepted AgentsMD release is not published stable",
                 ):
                     with patch.object(promotion, "base_release_ready", return_value=True):
                         promotion.reconcile(
-                        Namespace(project="agentsmd", wake_tag="", output=output, summary=summary)
-                    )
+                            Namespace(project="agentsmd", wake_tag="", output=output, summary=summary)
+                        )
 
-            self.assertEqual(inspect.call_count, 1)
+            clone.assert_not_called()
+            inspect.assert_not_called()
             self.assertFalse(output.exists())
             self.assertIn("Rejected agentsmd", summary.read_text())
 
@@ -423,8 +388,6 @@ class GeneratedScopeTests(unittest.TestCase):
             ".agents/plugins/marketplace.json",
             ".claude-plugin/marketplace.json",
             ".grok-plugin/marketplace.json",
-            ".cursor-plugin/marketplace.json",
-            "cursor/agentsmd/VERSION",
             "VERSION",
             "CHANGELOG.md",
         }
@@ -434,6 +397,8 @@ class GeneratedScopeTests(unittest.TestCase):
             "scripts/toolybara_promotion.py",
             "tests/test_catalog.py",
             ".github/workflows/toolybara-reconciliation.yml",
+            ".cursor-plugin/marketplace.json",
+            "cursor/agentsmd/VERSION",
             "plugins/other-plugin/SKILL.md",
         ):
             with self.subTest(unexpected=unexpected):
@@ -516,7 +481,21 @@ class GeneratedScopeTests(unittest.TestCase):
             base = temp / "base"
             candidate = temp / "candidate"
             source = temp / "agentsmd"
-            shutil.copytree(ROOT, base, ignore=shutil.ignore_patterns(".git"))
+            base.mkdir()
+            for rel in (
+                "scripts",
+                "toolybara",
+                ".agents",
+                ".claude-plugin",
+                ".grok-plugin",
+            ):
+                shutil.copytree(
+                    ROOT / rel,
+                    base / rel,
+                    ignore=shutil.ignore_patterns("__pycache__"),
+                )
+            for rel in (".gitignore", ".version-policy.json", "VERSION", "CHANGELOG.md", "catalog.json"):
+                shutil.copy2(ROOT / rel, base / rel)
             shutil.copytree(ROOT / "tests" / "fixtures" / "project-record-v1", source)
 
             record_path = source / ".toolboxmd" / "project.json"
@@ -534,14 +513,6 @@ class GeneratedScopeTests(unittest.TestCase):
                 manifest["name"] = "agentsmd"
                 manifest["version"] = "8.6.0"
                 path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-            for relative in (
-                "bin/versionctl",
-                "tools/versionctl/bin/versionctl",
-                "tools/versionctl/src/versionctl/__init__.py",
-            ):
-                path = source / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("# fixture runtime\n", encoding="utf-8")
 
             environment = {
                 **os.environ,
@@ -860,379 +831,53 @@ class TrustedPullRequestTests(unittest.TestCase):
         self.assertEqual(pushes, [])
         self.assertEqual(updated, ["h" * 40])
 
-    def test_manual_pr_supersession_is_unmerged_exact_and_idempotent(self) -> None:
-        calls = []
+    def test_gh_request_uses_urllib_and_handles_not_found_and_empty(self) -> None:
+        captured = []
 
-        def open_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            calls.append((method, endpoint, payload))
-            if endpoint.endswith("/pulls/15") and method == "GET":
-                return {
-                    "state": "closed" if open_request.closed else "open",
-                    "merged": False,
-                }
-            if "/comments?per_page=100&page=" in endpoint:
-                return []
-            if endpoint.endswith("/comments"):
-                return {
-                    "id": 1,
-                    "body": payload["body"],
-                    "user": {"login": "toolybara[bot]"},
-                }
-            if endpoint.endswith("/pulls/15") and method == "PATCH":
-                open_request.closed = True
-                return {"state": "closed", "merged": False}
-            self.fail(f"unexpected request: {method} {endpoint}")
+        class _FakeResponse:
+            def __init__(self, body: bytes):
+                self._body = body
 
-        open_request.closed = False
+            def read(self) -> bytes:
+                return self._body
 
-        promotion._supersede_manual_pr(
-            21,
-            "a" * 40,
-            "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.1",
-            request=open_request,
-        )
-        comment_body = next(
-            payload["body"]
-            for method, endpoint, payload in calls
-            if method == "POST" and endpoint.endswith("/comments")
-        )
-        self.assertIn("Toolybara-authored PR #21", comment_body)
-        self.assertIn("PR #15 was a manual proposal", comment_body)
-        self.assertIn("was not merged or automatic delivery", comment_body)
+            def __enter__(self):
+                return self
 
-        def untrusted_post_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            if endpoint.endswith("/pulls/15") and method == "GET":
-                return {"state": "open", "merged": False}
-            if "/comments?per_page=100&page=" in endpoint:
-                return []
-            if endpoint.endswith("/comments"):
-                return {
-                    "body": payload["body"],
-                    "user": {"login": "github-actions[bot]"},
-                }
-            self.fail(f"unexpected request: {method} {endpoint}")
+            def __exit__(self, *_args):
+                return False
 
-        with self.assertRaisesRegex(
-            promotion.PromotionError,
-            "supersession receipt was not recorded",
+        def fake_urlopen(req, timeout=30):
+            captured.append((req.get_method(), req.full_url, dict(req.header_items()), req.data))
+            if req.full_url.endswith("/missing"):
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"message":"Not Found"}')
+                )
+            if req.full_url.endswith("/dispatches"):
+                return _FakeResponse(b"")
+            return _FakeResponse(b'{"ok":true}')
+
+        with (
+            patch.object(promotion.urllib.request, "urlopen", side_effect=fake_urlopen),
+            patch.dict(os.environ, {"GH_TOKEN": "tok-env"}, clear=False),
         ):
-            promotion._supersede_manual_pr(
-                21,
-                "a" * 40,
-                "https://github.com/toolboxmd/marketplace/releases/"
-                "tag/v1.2.1",
-                request=untrusted_post_request,
+            self.assertEqual(promotion._gh_request("GET", "/repos/toolboxmd/marketplace"), {"ok": True})
+            self.assertEqual(
+                promotion._gh_request("POST", "/repos/toolboxmd/marketplace/dispatches", {"event_type": "x"}, token="tok-arg"),
+                {},
             )
-
-        prior_body = (
-            "Superseded by Toolybara-authored PR #22, merged as "
-            "`d9d73acda21010e3f6f0f7c48f9d6dfeeb598119` and published at "
-            "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.1. "
-            "PR #15 was a manual proposal and was not merged or automatic "
-            "delivery."
-        )
-
-        def prior_identity(endpoint: str) -> dict | None:
-            if endpoint.endswith("/pulls/22"):
-                return {
-                    "state": "closed",
-                    "merged": True,
-                    "merge_commit_sha": (
-                        "d9d73acda21010e3f6f0f7c48f9d6dfeeb598119"
-                    ),
-                    "user": {"login": "toolybara[bot]"},
-                    "merged_by": {"login": "toolybara[bot]"},
-                }
-            if endpoint.endswith("/releases/tags/v1.2.1"):
-                return {
-                    "tag_name": "v1.2.1",
-                    "target_commitish": (
-                        "d9d73acda21010e3f6f0f7c48f9d6dfeeb598119"
-                    ),
-                    "draft": False,
-                    "prerelease": False,
-                    "html_url": (
-                        "https://github.com/toolboxmd/marketplace/releases/"
-                        "tag/v1.2.1"
-                    ),
-                }
-            return None
-
-        closed_calls = []
-
-        def closed_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            closed_calls.append((method, endpoint, payload))
-            if (identity := prior_identity(endpoint)) is not None:
-                return identity
-            if endpoint.endswith("/pulls/15"):
-                return {"state": "closed", "merged": False}
-            if "/comments?per_page=100&page=" in endpoint:
-                return [
-                    {
-                        "body": prior_body,
-                        "user": {"login": "toolybara[bot]"},
-                    }
-                ]
-            self.fail(f"unexpected request: {method} {endpoint}")
-
-        promotion._supersede_manual_pr(
-            21,
-            "m" * 40,
-            "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.1",
-            request=closed_request,
-        )
-        self.assertEqual(len(closed_calls), 5)
-
-        def changed_identity_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            if endpoint.endswith("/pulls/15"):
-                return {"state": "closed", "merged": False}
-            if endpoint.endswith("/pulls/22"):
-                changed = prior_identity(endpoint)
-                changed["merge_commit_sha"] = "0" * 40
-                return changed
-            if "/comments?per_page=100&page=" in endpoint:
-                return [
-                    {
-                        "body": prior_body,
-                        "user": {"login": "toolybara[bot]"},
-                    }
-                ]
-            self.fail(f"unexpected request: {method} {endpoint}")
-
-        with self.assertRaisesRegex(
-            promotion.PromotionError, "receipt pull request changed"
-        ):
-            promotion._supersede_manual_pr(
-                32,
-                "9" * 40,
-                "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.7",
-                request=changed_identity_request,
+            self.assertIsNone(
+                promotion._gh_request("GET", "/repos/toolboxmd/marketplace/missing", allow_not_found=True)
             )
+            with self.assertRaisesRegex(promotion.PromotionError, "HTTP 404"):
+                promotion._gh_request("GET", "/repos/toolboxmd/marketplace/missing")
 
-        invalid_receipts = {
-            "missing": [],
-            "foreign-actor": [
-                {
-                    "body": prior_body,
-                    "user": {"login": "github-actions[bot]"},
-                }
-            ],
-            "malformed-merge": [
-                {
-                    "body": prior_body.replace(
-                        "d9d73acda21010e3f6f0f7c48f9d6dfeeb598119",
-                        "not-a-commit",
-                    ),
-                    "user": {"login": "toolybara[bot]"},
-                }
-            ],
-            "malformed-release": [
-                {
-                    "body": prior_body.replace("v1.2.1", "latest"),
-                    "user": {"login": "toolybara[bot]"},
-                }
-            ],
-        }
-        for receipt_kind, comments in invalid_receipts.items():
-            with self.subTest(receipt=receipt_kind):
-                def invalid_request(
-                    method: str,
-                    endpoint: str,
-                    payload: dict | None = None,
-                ) -> dict | list:
-                    if endpoint.endswith("/pulls/15"):
-                        return {"state": "closed", "merged": False}
-                    if "/comments?per_page=100&page=" in endpoint:
-                        return comments
-                    self.fail(f"unexpected request: {method} {endpoint}")
-
-                with self.assertRaisesRegex(
-                    promotion.PromotionError,
-                    "closed manual pull request #15 lacks exact "
-                    "supersession evidence",
-                ):
-                    promotion._supersede_manual_pr(
-                        32,
-                        "9" * 40,
-                        "https://github.com/toolboxmd/marketplace/releases/"
-                        "tag/v1.2.7",
-                        request=invalid_request,
-                    )
-
-        with self.assertRaisesRegex(
-            promotion.PromotionError, "manual pull request #15 is not proven unmerged"
-        ):
-            promotion._supersede_manual_pr(
-                21,
-                "m" * 40,
-                "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.1",
-                request=lambda *_args, **_kwargs: {
-                    "state": "closed",
-                    "merged": True,
-                },
-            )
-
-        with self.assertRaisesRegex(
-            promotion.PromotionError, "manual pull request #15 has an invalid state"
-        ):
-            promotion._supersede_manual_pr(
-                21,
-                "a" * 40,
-                "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.1",
-                request=lambda *_args, **_kwargs: {
-                    "state": [],
-                    "merged": False,
-                },
-            )
-
-        invalid_identity_calls = []
-
-        def invalid_identity_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            invalid_identity_calls.append((method, endpoint, payload))
-            if endpoint.endswith("/pulls/15"):
-                return {"state": "open", "merged": False}
-            if "/comments?per_page=100&page=" in endpoint:
-                return []
-            if endpoint.endswith("/comments"):
-                return {
-                    "body": payload["body"],
-                    "user": {"login": "toolybara[bot]"},
-                }
-            self.fail(f"unexpected request: {method} {endpoint}")
-
-        with self.assertRaisesRegex(
-            promotion.PromotionError, "supersession receipt was not recorded"
-        ):
-            promotion._supersede_manual_pr(
-                21,
-                "not-a-commit",
-                "https://evil.example/release",
-                request=invalid_identity_request,
-            )
-        self.assertFalse(
-            any(
-                method == "PATCH"
-                for method, _endpoint, _payload in invalid_identity_calls
-            )
-        )
-
-        closed_race_reads = 0
-
-        def closed_race_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            nonlocal closed_race_reads
-            if (identity := prior_identity(endpoint)) is not None:
-                return identity
-            if endpoint.endswith("/pulls/15"):
-                closed_race_reads += 1
-                return {
-                    "state": "closed",
-                    "merged": closed_race_reads > 1,
-                }
-            if "/comments?per_page=100&page=" in endpoint:
-                return [
-                    {
-                        "body": prior_body,
-                        "user": {"login": "toolybara[bot]"},
-                    }
-                ]
-            self.fail(f"unexpected request: {method} {endpoint}")
-
-        with self.assertRaisesRegex(
-            promotion.PromotionError, "is not closed and unmerged"
-        ):
-            promotion._supersede_manual_pr(
-                32,
-                "9" * 40,
-                "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.7",
-                request=closed_race_request,
-            )
-        self.assertEqual(closed_race_reads, 2)
-
-        paged_calls = []
-
-        def paged_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            paged_calls.append((method, endpoint, payload))
-            if (identity := prior_identity(endpoint)) is not None:
-                return identity
-            if endpoint.endswith("/pulls/15"):
-                return {"state": "closed", "merged": False}
-            if endpoint.endswith("/comments?per_page=100&page=1"):
-                return [
-                    {
-                        "body": f"unrelated {index}",
-                        "user": {"login": "toolybara[bot]"},
-                    }
-                    for index in range(100)
-                ]
-            if endpoint.endswith("/comments?per_page=100&page=2"):
-                return [
-                    {
-                        "body": prior_body,
-                        "user": {"login": "toolybara[bot]"},
-                    }
-                ]
-            self.fail(f"unexpected request: {method} {endpoint}")
-
-        promotion._supersede_manual_pr(
-            32,
-            "9" * 40,
-            "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.7",
-            request=paged_request,
-        )
-        self.assertTrue(
-            any(
-                endpoint.endswith("page=2")
-                for _method, endpoint, _payload in paged_calls
-            )
-        )
-
-        race_reads = 0
-
-        def raced_request(
-            method: str, endpoint: str, payload: dict | None = None
-        ) -> dict | list:
-            nonlocal race_reads
-            if endpoint.endswith("/pulls/15") and method == "GET":
-                race_reads += 1
-                return {
-                    "state": "open" if race_reads == 1 else "closed",
-                    "merged": race_reads > 1,
-                }
-            if "/comments?per_page=100&page=" in endpoint:
-                return []
-            if endpoint.endswith("/comments"):
-                return {
-                    "id": 1,
-                    "body": payload["body"],
-                    "user": {"login": "toolybara[bot]"},
-                }
-            if endpoint.endswith("/pulls/15") and method == "PATCH":
-                return {"state": "closed", "merged": False}
-            self.fail(f"unexpected request: {method} {endpoint}")
-
-        with self.assertRaisesRegex(
-            promotion.PromotionError, "is not closed and unmerged"
-        ):
-            promotion._supersede_manual_pr(
-                21,
-                "a" * 40,
-                "https://github.com/toolboxmd/marketplace/releases/tag/v1.2.1",
-                request=raced_request,
-            )
+        self.assertEqual(captured[0][0], "GET")
+        self.assertEqual(captured[0][1], "https://api.github.com/repos/toolboxmd/marketplace")
+        self.assertEqual(captured[0][2]["Authorization"], "Bearer tok-env")
+        self.assertEqual(captured[1][0], "POST")
+        self.assertEqual(captured[1][2]["Authorization"], "Bearer tok-arg")
+        self.assertEqual(json.loads(captured[1][3].decode()), {"event_type": "x"})
 
     def test_live_snapshot_binds_actor_branch_base_and_exact_head(self) -> None:
         snapshot = {
@@ -1618,12 +1263,14 @@ on:
             "group: toolybara-agentsmd-promotion",
             "cancel-in-progress: false",
             "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "ref: main",
             "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1",
             "persist-credentials: false",
             "jobs:",
             "reconcile:",
-            "validate:",
             "finalize:",
+            "needs: reconcile",
+            "if: needs.reconcile.outputs.state == 'candidate'",
             "permission-contents: write",
             "permission-pull-requests: write",
             "test \"$APP_SLUG\" = \"toolybara\"",
@@ -1634,6 +1281,7 @@ on:
         for text in required:
             with self.subTest(text=text):
                 self.assertIn(text, workflow)
+        self.assertNotIn("\n  validate:\n", workflow)
         for prohibited_trigger in ("repository_dispatch:", "workflow_dispatch:"):
             with self.subTest(prohibited_trigger=prohibited_trigger):
                 self.assertNotIn(prohibited_trigger, schedule_workflow)

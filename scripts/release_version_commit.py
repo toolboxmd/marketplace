@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from marketplace_version import VersionError, release_check as _version_release_check
 from toolybara_promotion import MARKETPLACE_REPOSITORY, PromotionError, _gh_request, _version
 
 REPO = f"/repos/{MARKETPLACE_REPOSITORY}"
@@ -28,8 +29,10 @@ WAKE_EVENT = "module_release_published"
 
 
 def _release_check(root: Path) -> None:
-    versionctl = root / "cursor/agentsmd/tools/versionctl/bin/versionctl"
-    subprocess.run([str(versionctl), "release-check"], cwd=root, check=True)
+    try:
+        _version_release_check(root)
+    except VersionError as error:
+        raise PromotionError(str(error)) from error
 
 
 def changelog_entry(root: Path, version: str) -> str:
