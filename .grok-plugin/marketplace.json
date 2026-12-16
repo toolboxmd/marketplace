@@ -12,7 +12,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/toolboxmd/agentsmd.git",
-        "sha": "7601b83ceab40d1a0efa10f35ff5e883124c4c7e"
+        "sha": "1d75d8cff78993eba8b84f5b254e1b501a840ee2"
       },
       "homepage": "https://github.com/toolboxmd/agentsmd"
     },
