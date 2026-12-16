@@ -13,8 +13,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/toolboxmd/agentsmd.git",
-        "sha": "9ce9649c230f2a335af400eab23d185dc15cfc5e",
-        "ref": "v17.13.1"
+        "sha": "08be2596ad0e4dd16f15570b57b269424a22baee",
+        "ref": "v17.13.2"
       }
     },
     {
