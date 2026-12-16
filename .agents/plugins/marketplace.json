@@ -40,8 +40,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/toolboxmd/agent-observer.git",
-        "sha": "e58b7d018bab64cc03ca2fbc4485f1b9fae09592",
-        "ref": "v1.11.7"
+        "sha": "48b4b4740385276548123729a63aebacd004f954",
+        "ref": "v1.11.8"
       },
       "policy": {
         "installation": "AVAILABLE",
