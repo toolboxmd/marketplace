@@ -54,6 +54,8 @@ class ProofTests(unittest.TestCase):
         cls._tpl_base_sha = _git(cls._tpl_candidate, "rev-parse", "HEAD")
         cls._tpl_base = cls._tpl_root / "base"
         subprocess.run(["git", "clone", "-q", str(cls._tpl_candidate), str(cls._tpl_base)], check=True)
+        _git(cls._tpl_base, "config", "user.name", "Tests")
+        _git(cls._tpl_base, "config", "user.email", "tests@example.invalid")
         (cls._tpl_candidate / "catalog.json").write_text('{"version":2}')
         _git(cls._tpl_candidate, "add", ".")
         _git(cls._tpl_candidate, "commit", "-qm", "test candidate")
