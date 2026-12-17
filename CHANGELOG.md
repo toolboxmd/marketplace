@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.1] - 2026-12-17
+
+### Changed
+
+- Configure git author identity on template base repo in Toolybara proof tests so CI reconciliation passes without global git config
+
 ## [2.0.0] - 2026-12-16
 
 ### Changed
