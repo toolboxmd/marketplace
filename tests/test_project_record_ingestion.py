@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -16,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 INGEST = ROOT / "scripts" / "ingest_project.py"
 FIXTURE = ROOT / "tests" / "fixtures" / "project-record-v1"
+sys.path.insert(0, str(ROOT / "scripts"))
+import ingest_project  # noqa: E402
 INDEX_PATHS = (
     ".agents/plugins/marketplace.json",
     ".claude-plugin/marketplace.json",
@@ -94,6 +98,33 @@ def _commit_fixture(source: Path, release: str, message: str) -> None:
     _run("git", "add", ".", cwd=source)
     _run("git", "commit", "-q", "-m", message, cwd=source)
     _run("git", "tag", "-a", release, "-m", f"fixture {release}", cwd=source)
+
+
+def _ingest_in_process(
+    project: str,
+    release: str,
+    source: Path,
+    marketplace: Path,
+) -> tuple[int, str, str]:
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    argv = [
+        str(INGEST),
+        project,
+        release,
+        "--source",
+        str(source),
+        "--marketplace-root",
+        str(marketplace),
+    ]
+    old_argv = sys.argv
+    sys.argv = argv
+    try:
+        with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            code = ingest_project.main()
+    finally:
+        sys.argv = old_argv
+    return code, stdout_buf.getvalue(), stderr_buf.getvalue()
 
 
 class ProjectRecordIngestionTests(unittest.TestCase):
@@ -251,13 +282,46 @@ class ProjectRecordIngestionTests(unittest.TestCase):
                 "name": "@toolboxmd/fixture-agent", "version": "1.2.3"
             }) + "\n")
             _commit_fixture(source, "v1.2.3", "Codex-only release")
-            _run(sys.executable, str(INGEST), "fixture-agent", "v1.2.3",
-                 "--source", str(source), "--marketplace-root", str(marketplace), cwd=ROOT)
+            code, _, stderr = _ingest_in_process("fixture-agent", "v1.2.3", source, marketplace)
+            self.assertEqual(code, 0, stderr)
             entry = _entry(_load(marketplace / "catalog.json"), "fixture-agent")
             self.assertEqual(entry["hosts"], ["codex"])
             self.assertEqual(_entry(_load(marketplace / INDEX_PATHS[0]), "fixture-agent")["source"]["ref"], "v1.2.3")
             for index in INDEX_PATHS[1:]:
                 self.assertNotIn("fixture-agent", [p["name"] for p in _load(marketplace / index)["plugins"]])
+
+    def test_non_json_delivery_hosts_verify_tree_existence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, marketplace = _prepare_fixture(Path(tmp), "pending")
+            (source / "bin").mkdir()
+            (source / "bin/agentsmd-antigravity").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            (source / "scripts").mkdir()
+            (source / "scripts/install-opencode.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            record_path = source / ".toolboxmd/project.json"
+            record = _load(record_path)
+            record["factSources"]["delivery"]["antigravity"] = "bin/agentsmd-antigravity"
+            record["factSources"]["delivery"]["opencode"] = "scripts/install-opencode.sh"
+            record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            _commit_fixture(source, "v1.2.3", "Non-JSON script delivery hosts")
+
+            code, _, stderr = _ingest_in_process("fixture-agent", "v1.2.3", source, marketplace)
+            self.assertEqual(code, 0, stderr)
+            entry = _entry(_load(marketplace / "catalog.json"), "fixture-agent")
+            self.assertEqual(entry["release"], "v1.2.3")
+            self.assertNotIn("hosts", entry)
+
+            # A missing non-JSON delivery target must still fail closed.
+            before = _accepted_hashes(marketplace)
+            record["factSources"]["delivery"]["antigravity"] = "bin/missing-installer"
+            record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            _run("git", "tag", "-d", "v1.2.3", cwd=source)
+            _run("git", "add", "-A", cwd=source)
+            _run("git", "commit", "-q", "-m", "missing non-JSON delivery", cwd=source)
+            _run("git", "tag", "-a", "v1.2.3", "-m", "missing non-JSON delivery", cwd=source)
+            code, _, stderr = _ingest_in_process("fixture-agent", "v1.2.3", source, marketplace)
+            self.assertEqual(code, 2)
+            self.assertIn("missing released file bin/missing-installer", stderr)
+            self.assertEqual(_accepted_hashes(marketplace), before)
 
     def test_every_rejection_preserves_accepted_state(self) -> None:
         def mutate_record(source: Path, key: str, value: object) -> None:
@@ -343,25 +407,16 @@ class ProjectRecordIngestionTests(unittest.TestCase):
                 release = mutate_source(source, case)
                 _commit_fixture(source, release, f"invalid fixture: {case}")
 
-                result = subprocess.run(
-                    [
-                        sys.executable,
-                        str(INGEST),
-                        "fixture-agent",
-                        release,
-                        "--source",
-                        str(source),
-                        "--marketplace-root",
-                        str(marketplace),
-                    ],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
+                code, _, stderr = _ingest_in_process(
+                    "fixture-agent",
+                    release,
+                    source,
+                    marketplace,
                 )
                 actual[case] = {
-                    "returncode": result.returncode,
+                    "returncode": code,
                     "preserved": _accepted_hashes(marketplace) == before,
-                    "reported": result.stderr.startswith("ingestion rejected:"),
+                    "reported": stderr.startswith("ingestion rejected:"),
                 }
 
         expected = {

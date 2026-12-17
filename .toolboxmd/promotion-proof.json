@@ -58,9 +58,7 @@
         "catalog.json",
         ".agents/plugins/marketplace.json",
         ".claude-plugin/marketplace.json",
-        ".cursor-plugin/marketplace.json",
         ".grok-plugin/marketplace.json",
-        "cursor/agentsmd/*",
         "VERSION",
         "CHANGELOG.md"
       ],

@@ -28,14 +28,48 @@ def policy():
     return shared.decode((ROOT / POLICY_PATH).read_bytes())
 
 
-def workflow_identity(base):
+_GIT_VERSION: str | None = None
+
+
+def _git_version() -> str:
+    global _GIT_VERSION
+    if _GIT_VERSION is None:
+        _GIT_VERSION = subprocess.check_output(["git", "--version"], text=True).strip()
+    return _GIT_VERSION
+
+
+def workflow_identity(base, base_root=None):
     """These values come from the protected workflow, never the downloaded record."""
     env = os.environ
-    shared.require(env.get("GITHUB_ACTIONS") == "true" and
-                   env.get("GITHUB_REPOSITORY") == "toolboxmd/marketplace" and
-                   env.get("GITHUB_SHA") == base and
-                   env.get("GITHUB_WORKFLOW_SHA") == base,
-                   "proof transport requires the trusted Marketplace workflow revision")
+    gh_sha = env.get("GITHUB_SHA", "")
+    wf_sha = env.get("GITHUB_WORKFLOW_SHA", "")
+    same_revision = gh_sha == base and wf_sha == base
+    if not same_revision:
+        valid_queued = (
+            base_root is not None
+            and gh_sha == wf_sha
+            and bool(re.fullmatch(r"[0-9a-f]{40}", wf_sha))
+            and subprocess.run(
+                ["git", "-C", str(base_root), "merge-base", "--is-ancestor", wf_sha, base],
+                capture_output=True,
+            ).returncode == 0
+            and subprocess.run(
+                ["git", "-C", str(base_root), "diff", "--quiet", f"{wf_sha}..{base}", "--", ".github/workflows"],
+                capture_output=True,
+            ).returncode == 0
+        )
+        shared.require(
+            env.get("GITHUB_ACTIONS") == "true"
+            and env.get("GITHUB_REPOSITORY") == "toolboxmd/marketplace"
+            and valid_queued,
+            "proof transport requires the trusted Marketplace workflow revision",
+        )
+    else:
+        shared.require(
+            env.get("GITHUB_ACTIONS") == "true"
+            and env.get("GITHUB_REPOSITORY") == "toolboxmd/marketplace",
+            "proof transport requires the trusted Marketplace workflow revision",
+        )
     shared.require(env.get("GITHUB_EVENT_NAME") in {"schedule", "workflow_dispatch", "repository_dispatch"},
                    "unauthorized proof workflow event")
     shared.require(env.get("GITHUB_WORKFLOW_REF") in {
@@ -55,7 +89,7 @@ def observer(base_root, candidate_root, identity):
         return {
             "python": platform.python_version(),
             "platform": f"{platform.system()}:{platform.machine()}",
-            "git": subprocess.check_output(["git", "--version"], text=True).strip(),
+            "git": _git_version(),
             "runnerImage": os.environ.get("ImageOS", "local"),
             "identity": shared.digest(shared.encode(identity)),
             "control": shared.source_inputs(base_root, identity["base"], ["scripts/*", ".github/*", ".toolboxmd/*", "toolybara/*", "tests/*", ".version-policy.json"]),
@@ -80,9 +114,6 @@ def admit(base_root, candidate_root, expected):
                    "control must match the separately trusted base policy")
     module = enrolled(base_root, expected["project"])
     shared.require(expected["repository"] == module["github"], "proof source repository is not enrolled")
-    paths = shared.git(candidate_root, "diff", "--name-only", expected["base"] + ".." + expected["head"]).decode().splitlines()
-    shared.require(all(not path.startswith("cursor/") or path.startswith(f"cursor/{expected['project']}/")
-                       for path in paths), "proof changes another module package")
     # This cumulative base-to-head classification blocks policy, control-plane,
     # test, permission and unknown changes even though complete proof anchors HEAD.
     return shared.select(candidate_root, expected["base"], expected["head"], p)
@@ -90,7 +121,7 @@ def admit(base_root, candidate_root, expected):
 
 def record(base_root, candidate_root, source_root, expected, output):
     admit(base_root, candidate_root, expected)
-    issuer = workflow_identity(expected["base"])
+    issuer = workflow_identity(expected["base"], base_root=base_root)
     # check-generated runs only from admitted unchanged control. No credentials
     # or external state are supplied as proof inputs.
     previous = {key: os.environ.get(key) for key in ("TOOLYBARA_PROOF_CONTEXT", "PYTHONDONTWRITEBYTECODE")}
@@ -128,15 +159,16 @@ def record(base_root, candidate_root, source_root, expected, output):
 
 
 def reuse(base_root, candidate_root, expected, proof_path, expected_digest):
-    admit(base_root, candidate_root, expected)
-    issuer = workflow_identity(expected["base"])
     # The artifact is downloaded by a SHA-pinned action from THIS workflow run,
     # after needs.reconcile succeeded. The expected digest is a protected job
     # output, not a field in the artifact or a candidate-controlled argument.
     shared.require(isinstance(expected_digest, str) and
                    bool(re.fullmatch(r"[a-f0-9]{64}", expected_digest)),
                    "missing protected reconciliation proof digest")
+    issuer = workflow_identity(expected["base"], base_root=base_root)
     raw = proof_path.read_bytes()
+    shared.require(shared.digest(raw) == expected_digest, "proof differs from authenticated reconciliation output")
+    admit(base_root, candidate_root, expected)
     def authenticate(data):
         shared.require(shared.digest(data) == expected_digest, "proof differs from authenticated reconciliation output")
         return issuer
@@ -162,7 +194,8 @@ def check_generated():
                    "generation source identity changed")
     module.validate_candidate_state(base, candidate, source_identity)
     module._regenerate_and_compare(base, candidate, source, source_identity)
-    module._run(str(base / "cursor/agentsmd/tools/versionctl/bin/versionctl"), "release-check", cwd=candidate)
+    version_mod = module._load_control_module(base, "marketplace_version")
+    version_mod.release_check(candidate)
     print(json.dumps({"generation": "deterministic", "identity": expected, "preserved": "other module records"}))
 
 

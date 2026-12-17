@@ -14,12 +14,48 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from collections import namedtuple
 from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ingest_project as _local_ingest
+import marketplace_version as _local_version
 from toolybara_modules import branch, enrolled, modules, project_id
+
+_LOCAL_SCRIPTS_DIR = Path(__file__).resolve().parent
+_LOCAL_MODULES = {
+    "ingest_project": _local_ingest,
+    "marketplace_version": _local_version,
+}
+
+
+def _load_control_module(control_root: Path, name: str):
+    """Load a trusted script module from control_root, reusing local imports when byte-identical."""
+    target = control_root.resolve() / "scripts" / f"{name}.py"
+    local_path = _LOCAL_SCRIPTS_DIR / f"{name}.py"
+    if target == local_path or (
+        local_path.is_file()
+        and target.is_file()
+        and target.read_bytes() == local_path.read_bytes()
+    ):
+        return _LOCAL_MODULES[name]
+    spec = importlib.util.spec_from_file_location(f"toolybara_control_{name}", target)
+    if spec is None or spec.loader is None:
+        raise PromotionError(f"cannot load trusted control module: {name}")
+    module = importlib.util.module_from_spec(spec)
+    scripts = str(control_root.resolve() / "scripts")
+    inserted = scripts not in sys.path
+    if inserted:
+        sys.path.insert(0, scripts)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if inserted:
+            sys.path.remove(scripts)
+    return module
 
 
 VERSION_TAG_RE = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -29,7 +65,6 @@ ReconciliationDecision = namedtuple(
 GENERATED_FILES = {
     ".agents/plugins/marketplace.json",
     ".claude-plugin/marketplace.json",
-    ".cursor-plugin/marketplace.json",
     ".grok-plugin/marketplace.json",
     "CHANGELOG.md",
     "VERSION",
@@ -48,16 +83,10 @@ def _label(project: str) -> str:
 
 
 def validate_generated_paths(paths: set[str], project: str = "agentsmd") -> None:
-    """Reject changes outside the selected module and shared generated indexes."""
+    """Reject changes outside the shared generated indexes and version files."""
 
-    prefix = f"cursor/{project_id(project)}/"
-
-    unexpected = sorted(
-        path
-        for path in paths
-        if path not in GENERATED_FILES
-        and not path.startswith(prefix)
-    )
+    project_id(project)
+    unexpected = sorted(path for path in paths if path not in GENERATED_FILES)
     if unexpected:
         raise PromotionError(f"changes outside generated allowlist: {unexpected}")
 
@@ -152,17 +181,7 @@ def validate_candidate_state(
 
 
 def _changed_paths(root: Path) -> set[str]:
-    tracked = set(_run("git", "diff", "--name-only", "HEAD", cwd=root).splitlines())
-    untracked = set(
-        _run(
-            "git",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            cwd=root,
-        ).splitlines()
-    )
-    return {path for path in tracked | untracked if path}
+    return set(_local_version._changed_files(root))
 
 
 def build_generated_candidate(
@@ -186,43 +205,28 @@ def build_generated_candidate(
         (candidate_root / "catalog.json").write_text(json.dumps(catalog, indent=2) + "\n")
     elif existing.get("github") != module["github"]:
         raise PromotionError("enrolled repository disagrees with accepted catalog")
-    ingest_output = _run(
-        sys.executable,
-        str(base_root / "scripts" / "ingest_project.py"),
-        project,
-        release,
-        "--source",
-        str(source_root),
-        "--marketplace-root",
-        str(candidate_root),
-        cwd=base_root,
-    )
-    source = json.loads(ingest_output)
-    if module["cursor"]:
-        cursor_output = _run(
-            sys.executable,
-            str(base_root / "scripts" / "render_cursor.py"),
+    ingest_mod = _load_control_module(base_root, "ingest_project")
+    try:
+        source = ingest_mod.ingest(
+            candidate_root.resolve(),
             project,
-            "--source",
-            str(source_root),
-            "--marketplace-root",
-            str(candidate_root),
-            *[arg for path in module["cursorRuntime"] for arg in ("--runtime-path", path)],
-            cwd=base_root,
+            release,
+            source_root,
         )
-        cursor = json.loads(cursor_output)
-        for field in ("project", "release", "commit", "recordSha256"):
-            if cursor.get(field) != source.get(field):
-                raise PromotionError(f"Cursor generation disagrees on {field}")
-    versionctl = base_root / "cursor" / "agentsmd" / "tools" / "versionctl" / "bin" / "versionctl"
-    _run(
-        str(versionctl),
-        "prepare",
-        "patch",
-        "--reason",
-        f"Promote {_label(project)} {release} through Toolybara",
-        cwd=candidate_root,
-    )
+    except Exception as error:
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            raise
+        raise PromotionError(f"ingestion failed: {error}") from error
+    version_mod = _load_control_module(base_root, "marketplace_version")
+    try:
+        version_mod.prepare_patch(
+            candidate_root,
+            f"Promote {_label(project)} {release} through Toolybara",
+        )
+    except Exception as error:
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            raise
+        raise PromotionError(f"version preparation failed: {error}") from error
     paths = _changed_paths(candidate_root)
     validate_generated_paths(paths, project)
     marketplace_version = validate_candidate_state(base_root, candidate_root, source)
@@ -498,51 +502,57 @@ def _gh_request(
     allow_not_found: bool = False,
     token: str | None = None,
 ) -> dict | list | None:
-    command = ["gh", "api", "--method", method, endpoint]
-    encoded = None
-    if payload is not None:
-        command.extend(("--input", "-"))
-        encoded = json.dumps(payload)
-    result = subprocess.run(
-        command,
-        input=encoded,
-        capture_output=True,
-        text=True,
-        env={**os.environ, **({"GH_TOKEN": token} if token else {})},
+    url = (
+        endpoint
+        if endpoint.startswith("https://")
+        else f"https://api.github.com/{endpoint.lstrip('/')}"
     )
-    if result.returncode:
-        detail = result.stderr.strip() or result.stdout.strip()
-        if allow_not_found and ("HTTP 404" in detail or "Not Found" in detail):
+    auth_token = token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "toolboxmd-marketplace-toolybara",
+    }
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        if allow_not_found and error.code == 404:
             return None
-        raise PromotionError(f"GitHub API {method} {endpoint} failed: {detail}")
-    if not result.stdout.strip():
+        detail = error.read().decode("utf-8", errors="replace").strip() or str(error.reason)
+        raise PromotionError(
+            f"GitHub API {method} {endpoint} failed: HTTP {error.code}: {detail}"
+        ) from error
+    except urllib.error.URLError as error:
+        raise PromotionError(
+            f"GitHub API {method} {endpoint} failed: {error.reason}"
+        ) from error
+    if not raw.strip():
         return {}
-    value = json.loads(result.stdout)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise PromotionError(f"GitHub API {endpoint} returned invalid JSON: {error}") from error
     if not isinstance(value, (dict, list)):
         raise PromotionError(f"GitHub API {endpoint} returned unexpected JSON")
     return value
 
 
 def _inspect_release(control_root: Path, source_root: Path, release: str, project: str = "agentsmd") -> dict:
-    module_path = control_root / "scripts" / "ingest_project.py"
-    spec = importlib.util.spec_from_file_location("toolybara_ingest", module_path)
-    if spec is None or spec.loader is None:
-        raise PromotionError("cannot load the trusted Project Record validator")
-    module = importlib.util.module_from_spec(spec)
-    scripts = str(control_root / "scripts")
-    inserted = scripts not in sys.path
-    if inserted:
-        sys.path.insert(0, scripts)
+    module = _load_control_module(control_root, "ingest_project")
     try:
-        spec.loader.exec_module(module)
         record, commit, digest = module._load_candidate(source_root, project, release)
     except Exception as error:
         if isinstance(error, (KeyboardInterrupt, SystemExit)):
             raise
         raise PromotionError(str(error)) from error
-    finally:
-        if inserted:
-            sys.path.remove(scripts)
     return {
         "project": project,
         "repository": enrolled(control_root, project)["github"],
@@ -748,15 +758,7 @@ def accepted_duplicate_evidence(
         "commit": catalog.get("sha"),
         "recordSha256": catalog_record.get("sha256"),
     }
-    identities = [catalog_identity]
-    if enrolled(root, project)["cursor"]:
-        provenance = json.loads((root / "cursor" / project / "SOURCE.json").read_text())
-        provenance_record = provenance.get("projectRecord")
-        if not isinstance(provenance_record, dict) or provenance_record.get("path") != ".toolboxmd/project.json":
-            raise PromotionError(f"accepted {_label(project)} Project Record path is invalid")
-        identities.append({"release": provenance.get("release"), "commit": provenance.get("commit"),
-                           "recordSha256": provenance_record.get("sha256")})
-    if any(inspected != identity for identity in identities):
+    if inspected != catalog_identity:
         raise PromotionError(f"accepted {_label(project)} identity disagrees with the immutable source release")
 
     return {
@@ -892,6 +894,41 @@ def base_release_ready(root: Path, base_sha: str, *, request=None) -> bool:
     return True
 
 
+def _has_newer_release(releases: list[dict], current_tag: str | None) -> bool:
+    current = _version(current_tag) if current_tag is not None else None
+    for item in releases:
+        if item.get("draft") or item.get("prerelease"):
+            continue
+        tag = item.get("tag_name")
+        if not isinstance(tag, str) or not VERSION_TAG_RE.fullmatch(tag):
+            continue
+        if current is None or _version(tag) > current:
+            return True
+    return False
+
+
+def _accepted_local_source(root: Path, project: str, current: str) -> dict:
+    entry = _catalog_by_name(root)[project]
+    record = entry.get("projectRecord")
+    sha = entry.get("sha")
+    if (
+        entry.get("release") != current
+        or not isinstance(sha, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", sha)
+        or not isinstance(record, dict)
+        or record.get("path") != ".toolboxmd/project.json"
+        or not isinstance(record.get("sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+    ):
+        raise PromotionError(f"accepted {_label(project)} catalog identity is invalid")
+    return {
+        "project": project,
+        "release": current,
+        "commit": sha,
+        "recordSha256": record["sha256"],
+    }
+
+
 def discover_modules(root: Path, temp: Path, args: argparse.Namespace, base_sha: str):
     """Find one candidate without mutating Marketplace or trusting a wake hint.
 
@@ -919,6 +956,21 @@ def discover_modules(root: Path, temp: Path, args: argparse.Namespace, base_sha:
                 raise PromotionError("enrolled repository disagrees with accepted catalog")
             current = _current_release(root, project)
             releases = _published_releases(module["github"])
+            if not _has_newer_release(releases, current):
+                if current is None:
+                    values = {"state": "pending", "project": project}
+                else:
+                    require_published_release(releases, current, project)
+                    values = {**accepted_duplicate_evidence(
+                        root, _accepted_local_source(root, project, current), base_sha=base_sha,
+                    ), "project": project}
+                observations.append(values)
+                _append_summary(args.summary, [
+                    "### Toolybara reconciliation", "",
+                    *(f"- {key}: `{value}`" for key, value in values.items()),
+                    f"- Wake hint: `{args.wake_tag or 'none'}`",
+                ])
+                continue
             source_root = temp / project
             _clone(f"https://github.com/{module['github']}.git", source_root)
             decision = select_candidate(
@@ -934,7 +986,7 @@ def discover_modules(root: Path, temp: Path, args: argparse.Namespace, base_sha:
             else:
                 require_published_release(releases, current, project)
                 values = {**accepted_duplicate_evidence(
-                    root, _inspect_release(root, source_root, current, project), base_sha=base_sha,
+                    root, _accepted_local_source(root, project, current), base_sha=base_sha,
                 ), "project": project}
             observations.append(values)
             _append_summary(args.summary, [
@@ -1251,19 +1303,13 @@ def _validate_candidate_checkout(
     else:
         raise PromotionError("unsupported proof lane")
     if release_check:
-        _run(
-            str(
-                base_root
-                / "cursor"
-                / "agentsmd"
-                / "tools"
-                / "versionctl"
-                / "bin"
-                / "versionctl"
-            ),
-            "release-check",
-            cwd=candidate_root,
-        )
+        version_mod = _load_control_module(base_root, "marketplace_version")
+        try:
+            version_mod.release_check(candidate_root)
+        except Exception as error:
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                raise
+            raise PromotionError(f"release-check failed: {error}") from error
     evidence = {
         "project": project,
         "pr": args.pr_number,
@@ -1417,7 +1463,7 @@ def _validate_drifted_merge(
         merged_root = root / "merged"
         url = f"https://github.com/{MARKETPLACE_REPOSITORY}.git"
         _clone(url, base_root)
-        _clone(url, merged_root)
+        _run("git", "clone", "--quiet", "--no-checkout", str(base_root), str(merged_root), cwd=root)
         _run("git", "checkout", "--detach", actual_base, cwd=base_root)
         _run("git", "checkout", "--detach", merge_sha, cwd=merged_root)
         merged_args = argparse.Namespace(
@@ -1440,188 +1486,6 @@ def _validate_drifted_merge(
             "validatedHead": args.head_sha,
             "actualMergeBase": actual_base,
         }
-
-
-def _is_toolybara_supersession_receipt(
-    comment: object, *, exact_body: str | None = None
-) -> bool:
-    return (
-        _toolybara_supersession_receipt(comment, exact_body=exact_body)
-        is not None
-    )
-
-
-def _toolybara_supersession_receipt(
-    comment: object, *, exact_body: str | None = None
-) -> dict[str, str | int] | None:
-    if not isinstance(comment, dict):
-        return None
-    user = comment.get("user")
-    if not isinstance(user, dict) or user.get("login") != EXPECTED_ACTOR:
-        return None
-    body = comment.get("body")
-    if not isinstance(body, str):
-        return None
-    match = re.fullmatch(
-        r"Superseded by Toolybara-authored PR #(?P<pull>[1-9][0-9]*), "
-        r"merged as `(?P<merge>[0-9a-f]{40})` and published at "
-        r"https://github\.com/toolboxmd/marketplace/releases/tag/"
-        r"(?P<tag>v[0-9]+\.[0-9]+\.[0-9]+)\. PR #15 was a manual "
-        r"proposal and was not merged or automatic delivery\.",
-        body,
-    )
-    valid = (
-        match is not None
-        and VERSION_TAG_RE.fullmatch(match["tag"]) is not None
-    )
-    if not valid or exact_body is not None and body != exact_body:
-        return None
-    return {
-        "pull": int(match["pull"]),
-        "merge": match["merge"],
-        "tag": match["tag"],
-    }
-
-
-def _supersession_comments(
-    request: Callable[..., dict | list | None],
-) -> list[dict]:
-    comments: list[dict] = []
-    page = 1
-    while True:
-        batch = request(
-            "GET",
-            f"/repos/{MARKETPLACE_REPOSITORY}/issues/15/comments"
-            f"?per_page=100&page={page}",
-        )
-        if not isinstance(batch, list):
-            raise PromotionError("manual pull request #15 comments were not found")
-        comments.extend(
-            comment for comment in batch if isinstance(comment, dict)
-        )
-        if len(batch) < 100:
-            return comments
-        page += 1
-
-
-def _require_manual_pr_closed_unmerged(
-    request: Callable[..., dict | list | None],
-) -> None:
-    verified = request("GET", f"/repos/{MARKETPLACE_REPOSITORY}/pulls/15")
-    if (
-        not isinstance(verified, dict)
-        or verified.get("state") != "closed"
-        or verified.get("merged") is not False
-    ):
-        raise PromotionError("manual pull request #15 is not closed and unmerged")
-
-
-def _validate_supersession_receipt_identity(
-    receipt: dict[str, str | int],
-    request: Callable[..., dict | list | None],
-) -> None:
-    pull_number = receipt["pull"]
-    merge_sha = receipt["merge"]
-    tag = receipt["tag"]
-    pull = request(
-        "GET", f"/repos/{MARKETPLACE_REPOSITORY}/pulls/{pull_number}"
-    )
-    pull_user = pull.get("user") if isinstance(pull, dict) else None
-    merged_by = pull.get("merged_by") if isinstance(pull, dict) else None
-    if (
-        not isinstance(pull, dict)
-        or pull.get("state") != "closed"
-        or pull.get("merged") is not True
-        or pull.get("merge_commit_sha") != merge_sha
-        or not isinstance(pull_user, dict)
-        or pull_user.get("login") != EXPECTED_ACTOR
-        or not isinstance(merged_by, dict)
-        or merged_by.get("login") != EXPECTED_ACTOR
-    ):
-        raise PromotionError(
-            "manual pull request #15 supersession receipt pull request changed"
-        )
-    release = request(
-        "GET", f"/repos/{MARKETPLACE_REPOSITORY}/releases/tags/{tag}"
-    )
-    if (
-        not isinstance(release, dict)
-        or release.get("tag_name") != tag
-        or release.get("target_commitish") != merge_sha
-        or release.get("draft") is not False
-        or release.get("prerelease") is not False
-        or release.get("html_url")
-        != f"https://github.com/{MARKETPLACE_REPOSITORY}/releases/tag/{tag}"
-    ):
-        raise PromotionError(
-            "manual pull request #15 supersession receipt release changed"
-        )
-
-
-def _supersede_manual_pr(
-    toolybara_pr: int,
-    merge_sha: str,
-    release_url: str,
-    *,
-    request: Callable[..., dict | list | None],
-) -> None:
-    manual = request("GET", f"/repos/{MARKETPLACE_REPOSITORY}/pulls/15")
-    if not isinstance(manual, dict):
-        raise PromotionError("manual pull request #15 was not found")
-    if manual.get("merged") is not False:
-        raise PromotionError("manual pull request #15 is not proven unmerged")
-    manual_state = manual.get("state")
-    if not isinstance(manual_state, str) or manual_state not in {"open", "closed"}:
-        raise PromotionError("manual pull request #15 has an invalid state")
-    body = (
-        f"Superseded by Toolybara-authored PR #{toolybara_pr}, merged as `{merge_sha}` "
-        f"and published at {release_url}. PR #15 was a manual proposal and was not "
-        "merged or automatic delivery."
-    )
-    comments = _supersession_comments(request)
-    has_exact_comment = any(
-        _is_toolybara_supersession_receipt(comment, exact_body=body)
-        for comment in comments
-    )
-    if manual_state == "closed":
-        receipt = next(
-            (
-                parsed
-                for comment in comments
-                if (parsed := _toolybara_supersession_receipt(comment))
-                is not None
-            ),
-            None,
-        )
-        if receipt is None:
-            raise PromotionError(
-                "closed manual pull request #15 lacks exact supersession evidence"
-            )
-        _validate_supersession_receipt_identity(receipt, request)
-        _require_manual_pr_closed_unmerged(request)
-        return
-    if not has_exact_comment:
-        posted = request(
-            "POST",
-            f"/repos/{MARKETPLACE_REPOSITORY}/issues/15/comments",
-            {"body": body},
-        )
-        if not _is_toolybara_supersession_receipt(
-            posted, exact_body=body
-        ):
-            raise PromotionError(
-                "manual pull request #15 supersession receipt was not recorded"
-            )
-    closed = request(
-        "PATCH", f"/repos/{MARKETPLACE_REPOSITORY}/pulls/15", {"state": "closed"}
-    )
-    if (
-        not isinstance(closed, dict)
-        or closed.get("state") != "closed"
-        or closed.get("merged") is not False
-    ):
-        raise PromotionError("manual pull request #15 did not close")
-    _require_manual_pr_closed_unmerged(request)
 
 
 def pending_modules(root: Path, promoted: str) -> list[str]:
@@ -1755,8 +1619,6 @@ def finalize(args: argparse.Namespace) -> dict:
     release_url = release.get("html_url")
     if not isinstance(release_url, str):
         raise PromotionError("Marketplace GitHub Release URL is missing")
-    if getattr(args, "project", "agentsmd") == "agentsmd":
-        _supersede_manual_pr(args.pr_number, merge_sha, release_url, request=write_request)
     try:
         pending = wake_next_module(args.base_root.resolve(), getattr(args, "project", "agentsmd"),
                                    request=write_request)

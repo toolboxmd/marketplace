@@ -32,8 +32,7 @@ Do not use `Skill` as a synonym for its containing Project or plugin package.
 ## Agentic Harness
 
 A host that loads agent instructions, Skills, plugins, tools, or related
-capabilities. Current target harnesses are Codex, Claude Code, Grok Build, and
-Cursor.
+capabilities. Current target harnesses are Codex, Claude Code, and Grok Build.
 
 ## ToolboxMD Agentic Workflow
 

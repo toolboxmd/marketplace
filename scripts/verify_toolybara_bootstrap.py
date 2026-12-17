@@ -91,7 +91,7 @@ def verify_policy(policy: dict) -> None:
     expected_credential = {
         "scope": "organization",
         "visibility": "selected",
-        "repositories": ["agentsmd", "marketplace"],
+        "repositories": ["agent-observer", "agentsmd", "marketplace"],
     }
     credentials = policy.get("actionsCredentials", {})
     for kind, name in (
@@ -134,8 +134,8 @@ def verify_static() -> dict:
         REGISTRATION_URL,
         "https://github.com/organizations/toolboxmd/settings/installations",
         "https://github.com/apps/toolybara/installations/new",
-        'gh variable set TOOLYBARA_CLIENT_ID --org toolboxmd --repos agentsmd,marketplace --body "$TOOLYBARA_CLIENT_ID"',
-        "gh secret set TOOLYBARA_PRIVATE_KEY --org toolboxmd --repos agentsmd,marketplace",
+        'gh variable set TOOLYBARA_CLIENT_ID --org toolboxmd --repos agent-observer,agentsmd,marketplace --body "$TOOLYBARA_CLIENT_ID"',
+        "gh secret set TOOLYBARA_PRIVATE_KEY --org toolboxmd --repos agent-observer,agentsmd,marketplace",
         "gh workflow run toolybara-bootstrap-verification.yml --repo toolboxmd/marketplace --ref main",
         'python3 "$VERIFY" compare-settings "$BEFORE_SETTINGS" "$AFTER_SETTINGS"',
         'python3 "$VERIFY" credential-metadata',

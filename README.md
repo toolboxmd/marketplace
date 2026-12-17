@@ -1,11 +1,11 @@
 # toolboxmd marketplace
 
-One catalog for ToolboxMD plugins. Codex, Claude Code, Grok Build, and Cursor
-load supported host-native distributions from the same accepted Project releases.
-Codex, Claude Code, and Grok Build add this marketplace, then install the
-plugins they want:
+One catalog for ToolboxMD plugins. Codex, Claude Code, and Grok Build load
+supported host-native distributions from the same accepted Project releases.
+Add this marketplace on each supported host, then install the plugins you want:
 
 - `agentsmd@toolboxmd`
+- `agent-observer@toolboxmd`
 - `codex-thinking-knob@toolboxmd` (Codex only)
 
 A plugin repository is a plugin, not this marketplace. Do not path-install a
@@ -136,37 +136,6 @@ and does not imply another harness is supported. Legacy catalog entries without
 [`docs/project-record-v1.md`](docs/project-record-v1.md) for the contract,
 deterministic local acceptance, and delivery-state boundaries.
 
-## Generate the AgentsMD Cursor Plugin
-
-Generate the Cursor multi-plugin manifest and the AgentsMD package from the
-accepted `catalog.json` release:
-
-```bash
-python3 scripts/render_cursor.py agentsmd
-```
-
-For deterministic offline proof against an existing exact Git source, add
-`--source /path/to/agentsmd`. The command verifies the accepted release commit
-and Project Record digest before replacing generated output. It copies the
-complete active Skill directories, required `versionctl` runtime, licences,
-and provenance from that release and writes the source hashes to
-`cursor/agentsmd/SOURCE.json`.
-
-The package is staged at `cursor/agentsmd`, and the generated Cursor index
-points at `./cursor/agentsmd`. The directory must not be named `plugins`:
-Grok Build scans `plugins/*` inside Claude Code marketplace clones, so a
-package there is loaded in place of the native AgentsMD install and its
-hooks. `render_cursor.py` rejects generated output under `plugins/`.
-
-The Cursor package intentionally does not include AgentsMD's global
-`AGENTS.md`, lifecycle hooks, or the Project Direction hook executable. Those
-behaviors require separate host-level proof. The package exposes the released
-Skills and their required resources only.
-
-Validate the result with the current official
-[`cursor/plugin-template`](https://github.com/cursor/plugin-template)
-validator before local installation or submission.
-
 ## Add a plugin
 
 1. Give the plugin repo manifests for its supported hosts only. Name is the
@@ -207,15 +176,11 @@ automatic branch deletion, bypass actors, or any other repository setting.
 
 The GitHub-hosted promotion workflow reconciles each event and an hourly
 schedule against the newest independently validated release of each module in
-`toolybara/modules.json`. AgentsMD and Agent Observer are
-enrolled. Agent Observer remains unpublished until
-its first valid release. Agent Observer is native-host-only: its source package
-ships Codex, Claude Code, and Grok Build manifests but no Cursor manifest, so
-its enrollment sets `cursor: false` with an empty `cursorRuntime` and promotion
-renders only its native host indexes. Each run creates or updates
-one generated Toolybara pull request, revalidates the exact head in a
-trusted final job, merges through the SHA-bound pull-request API, and publishes
-the corresponding Marketplace tag and GitHub Release.
+`toolybara/modules.json`. AgentsMD and Agent Observer are enrolled and
+published. Each run creates or updates one generated Toolybara pull request,
+revalidates the exact head in a trusted final job, merges through the
+SHA-bound pull-request API, and publishes the corresponding Marketplace tag
+and GitHub Release.
 
 The exact event payload, generated-file allowlist, failure behavior, and proof
 contract are documented in
@@ -230,12 +195,8 @@ contract are documented in
 - `.agents/plugins/marketplace.json` is the Codex index.
 - `.claude-plugin/marketplace.json` is the Claude Code index.
 - `.grok-plugin/marketplace.json` is the Grok Build index.
-- `.cursor-plugin/marketplace.json` is the generated Cursor multi-plugin index.
-- `cursor/agentsmd/` is the generated Cursor-native AgentsMD package. It is
-  not under `plugins/` because Grok Build would load it from a Claude Code
-  marketplace clone instead of the native AgentsMD install.
 - `scripts/render_catalog.py` writes those indexes (and local-dev indexes).
-- `scripts/render_cursor.py` validates provenance and writes Cursor output.
+- `scripts/marketplace_version.py` prepares patch transitions and runs release checks.
 - `scripts/toolybara_promotion.py` reconciles and validates Toolybara promotion.
 
 ## Version

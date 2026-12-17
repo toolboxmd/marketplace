@@ -2,7 +2,7 @@
 
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 POLICY_PATH = "toolybara/modules.json"
 PROJECT_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -28,7 +28,7 @@ def modules(root: Path) -> dict[str, dict]:
     result = {}
     repositories = set()
     for entry in entries:
-        if not isinstance(entry, dict) or set(entry) != {"id", "github", "category", "cursor", "cursorRuntime"}:
+        if not isinstance(entry, dict) or set(entry) != {"id", "github", "category"}:
             raise ValueError("invalid Toolybara module enrollment")
         name = project_id(entry["id"])
         repository = entry["github"]
@@ -38,17 +38,6 @@ def modules(root: Path) -> dict[str, dict]:
             raise ValueError("duplicate Toolybara enrollment")
         if not isinstance(entry["category"], str) or not entry["category"].strip():
             raise ValueError("enrolled module requires a category")
-        if not isinstance(entry["cursor"], bool):
-            raise ValueError("Cursor delivery must be explicitly enabled or disabled")
-        paths = entry["cursorRuntime"]
-        if (not isinstance(paths, list) or any(not isinstance(path, str) for path in paths)
-                or len(set(paths)) != len(paths) or not entry["cursor"] and paths):
-            raise ValueError("invalid Cursor runtime paths")
-        for path in paths:
-            if (not isinstance(path, str) or not path or "\\" in path
-                    or PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts
-                    or path.startswith(".") or path in {"skills", "README.md", "SOURCE.json", "VERSION"}):
-                raise ValueError("Cursor runtime path escapes its approved source")
         result[name] = entry
         repositories.add(repository)
     return result

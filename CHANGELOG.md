@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.0] - 2026-12-16
+
+### Changed
+
+- Retire Cursor packaging, decouple versionctl, optimize Toolybara CI and test suite (20x faster), and fix non-JSON host ingestion
+
 ## [1.5.188] - 2026-12-16
 
 ### Changed

@@ -266,10 +266,10 @@ open_url "https://github.com/organizations/toolboxmd/settings/apps"
 step "Open Toolybara, then copy Client ID from About. Do not copy Client secret or App ID."
 ask TOOLYBARA_CLIENT_ID "Paste the Toolybara client ID:"
 [[ -n "$TOOLYBARA_CLIENT_ID" ]] || { warn "client ID is required"; exit 1; }
-confirm "Write TOOLYBARA_CLIENT_ID as an organization variable selected only for agentsmd and marketplace?" || exit 1
+confirm "Write TOOLYBARA_CLIENT_ID as an organization variable selected only for agent-observer, agentsmd, and marketplace?" || exit 1
 gh variable set TOOLYBARA_CLIENT_ID \
   --org toolboxmd \
-  --repos agentsmd,marketplace \
+  --repos agent-observer,agentsmd,marketplace \
   --body "$TOOLYBARA_CLIENT_ID"
 say "Stored the public client ID without creating repository-level copies."
 
@@ -282,10 +282,10 @@ ask TOOLYBARA_PRIVATE_KEY_FILE "Paste the absolute path to the downloaded PEM fi
 [[ -f "$TOOLYBARA_PRIVATE_KEY_FILE" ]] || { warn "PEM file not found"; exit 1; }
 openssl rsa -in "$TOOLYBARA_PRIVATE_KEY_FILE" -check -noout >/dev/null
 TOOLYBARA_PRIVATE_KEY=$(<"$TOOLYBARA_PRIVATE_KEY_FILE")
-confirm "Write TOOLYBARA_PRIVATE_KEY as one organization secret selected only for agentsmd and marketplace?" || exit 1
+confirm "Write TOOLYBARA_PRIVATE_KEY as one organization secret selected only for agent-observer, agentsmd, and marketplace?" || exit 1
 printf '%s' "$TOOLYBARA_PRIVATE_KEY" | gh secret set TOOLYBARA_PRIVATE_KEY \
   --org toolboxmd \
-  --repos agentsmd,marketplace
+  --repos agent-observer,agentsmd,marketplace
 unset TOOLYBARA_PRIVATE_KEY
 WRITTEN_SECRET+=("toolboxmd/TOOLYBARA_PRIVATE_KEY")
 say "Stored one organization secret. No repository-secret copy was created."
