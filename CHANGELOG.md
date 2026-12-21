@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.15] - 2026-12-21
+
+### Changed
+
+- Promote AgentsMD v17.14.7 through Toolybara
+
 ## [2.0.14] - 2026-12-20
 
 ### Changed
