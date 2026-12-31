@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.30] - 2026-12-31
+
+### Changed
+
+- Promote agent-observer v3.0.2 through Toolybara
+
 ## [2.0.29] - 2026-12-31
 
 ### Changed
