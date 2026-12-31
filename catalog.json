@@ -41,8 +41,8 @@
       "category": "Developer Tools",
       "description": "Make routine agent work on this Mac measurable across Codex, Claude Code, OpenCode and Grok Build, so routing and workflow decisions use reproducible evidence from real tasks.",
       "kind": "agent-module",
-      "release": "v2.1.4",
-      "sha": "3b58bfe2ea653e812594bf48f4c2c081d23113a1",
+      "release": "v2.2.0",
+      "sha": "771a2f882a712b9056990c0de7cc9b085a21d44c",
       "projectRecord": {
         "path": ".toolboxmd/project.json",
         "sha256": "18c1e18d548cbf75f83210bdacc5bf7da8acc280a8ca9c7961664b29216aa773"
